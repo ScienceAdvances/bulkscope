@@ -4,6 +4,14 @@ import numpy as np
 import pandas as pd
 
 from ._core import dependency, require_adata
+from ._stats import (
+    format_p_value,
+    normalize_label_format,
+    normalize_method,
+    pairwise_groups,
+    resolve_levels,
+)
+from ._theme import color_cycle
 from .get import expression as expression_frame
 from .get import result
 
@@ -370,17 +378,207 @@ def qc(adata):
     return fig
 
 
-def gene_expression(adata, *, gene, groupby, layer, ax=None):
-    values = expression_frame(adata, layer=layer)[gene]
-    levels = pd.unique(adata.obs[groupby])
-    groups = [values[adata.obs[groupby].eq(level)].to_numpy() for level in levels]
-    ax = _axes(ax)
-    ax.boxplot(groups, tick_labels=[str(x) for x in levels], showfliers=False)
-    for i, group in enumerate(groups):
-        # Deterministic spacing shows individual biological samples.
-        ax.scatter(i + 1 + np.linspace(-0.08, 0.08, len(group)), group, s=18, color="#0072B2")
-    ax.set(xlabel=groupby, ylabel=layer, title=str(gene))
+def _draw_brackets(ax, table, levels, values, label_format):
+    label_format = normalize_label_format(label_format)
+    y_min, y_max = float(np.min(values)), float(np.max(values))
+    span = y_max - y_min
+    if not np.isfinite(span) or span <= 0:
+        span = max(abs(y_max), 1.0)
+    base = y_max + 0.07 * span
+    step = 0.115 * span
+    tick = 0.022 * span
+    positions = {level: index + 1 for index, level in enumerate(levels)}
+    occupied = []
+    top = base
+    for row in table.itertuples(index=False):
+        first, second = positions[row.group1], positions[row.group2]
+        x1, x2 = min(first, second), max(first, second)
+        level_index = 0
+        while level_index < len(occupied) and any(
+            not (x2 < left or x1 > right) for left, right in occupied[level_index]
+        ):
+            level_index += 1
+        if level_index == len(occupied):
+            occupied.append([])
+        occupied[level_index].append((x1, x2))
+        y = base + level_index * step
+        top = max(top, y)
+        ax.plot(
+            [x1, x1, x2, x2],
+            [y - tick, y, y, y - tick],
+            color="#4A5560",
+            lw=0.9,
+            clip_on=False,
+            zorder=4,
+        )
+        ax.text(
+            (x1 + x2) / 2,
+            y + 0.012 * span,
+            format_p_value(row.p_adj, label_format),
+            ha="center",
+            va="bottom",
+            fontsize=8.5,
+            color="#2F3740",
+            zorder=5,
+        )
+    low, high = ax.get_ylim()
+    ax.set_ylim(low, max(high, top + 0.14 * span))
+
+
+def boxplot(
+    values,
+    groups,
+    *,
+    test="wilcoxon",
+    paired=False,
+    correction="none",
+    comparisons=None,
+    order=None,
+    label_format="p_star",
+    alternative="two-sided",
+    equal_var=False,
+    palette=None,
+    jitter=0.09,
+    point_size=16,
+    width=0.58,
+    xlabel=None,
+    ylabel=None,
+    title=None,
+    ax=None,
+):
+    """Box-and-jitter plot with optional ggpubr-style significance brackets.
+
+    ``values`` and ``groups`` are aligned one-dimensional arrays or pandas
+    objects. By default every pair of groups is compared with a two-sided
+    Wilcoxon rank-sum test and no multiple-testing correction is applied. Set
+    ``test=None`` to skip testing, ``paired=True`` for matched observations
+    aligned in input order, and ``comparisons=[('ctrl', 'high'), ...]`` to test
+    and draw only the listed pairs in the given order. Brackets label both the
+    adjusted p-value and its significance stars unless ``label_format`` selects
+    ``'p'`` or ``'star'``. Missing values are dropped; non-finite values stay
+    out of boxes, points, and tests.
+    """
+    method = None if test is None else normalize_method(test)
+    values_array = np.asarray(values, dtype=float).reshape(-1)
+    groups_array = np.asarray(groups).reshape(-1)
+    if values_array.size != groups_array.size:
+        raise ValueError("values and groups must have the same length.")
+    if not values_array.size:
+        raise ValueError("values is empty.")
+    keep = np.isfinite(values_array)
+    finite_values, finite_groups = values_array[keep], groups_array[keep]
+    if not finite_values.size:
+        raise ValueError("No finite values remain after dropping missing observations.")
+    levels = resolve_levels(finite_groups, order)
+    grouped = [finite_values[finite_groups == level] for level in levels]
+    table = None
+    if method is not None:
+        table = pairwise_groups(
+            values_array,
+            groups_array,
+            method=method,
+            paired=paired,
+            correction=correction,
+            comparisons=comparisons,
+            order=order,
+            alternative=alternative,
+            equal_var=equal_var,
+        )
+
+    colors = list(palette) if palette is not None else color_cycle(len(levels))
+    if len(colors) < len(levels):
+        raise ValueError("palette must provide at least one color per group.")
+    colors_module = dependency("matplotlib.colors", "plot")
+    ax = _axes(ax, figsize=(max(3.6, 0.95 * len(levels) + 2.0), 4.2))
+    positions = np.arange(1, len(levels) + 1)
+    boxes = ax.boxplot(
+        grouped,
+        positions=positions,
+        widths=width,
+        patch_artist=True,
+        showfliers=False,
+        medianprops={"color": "#2F3740", "linewidth": 1.3},
+        whiskerprops={"color": "#5C6773", "linewidth": 1.0},
+        capprops={"color": "#5C6773", "linewidth": 1.0},
+        boxprops={"linewidth": 1.0},
+    )
+    rng = np.random.default_rng(0)
+    for index, (group_values, box) in enumerate(zip(grouped, boxes["boxes"], strict=True)):
+        color = colors[index]
+        box.set_facecolor(colors_module.to_rgba(color, 0.28))
+        box.set_edgecolor(color)
+        offsets = (
+            rng.uniform(-jitter, jitter, size=len(group_values))
+            if jitter
+            else np.zeros(len(group_values))
+        )
+        ax.scatter(
+            positions[index] + offsets,
+            group_values,
+            s=point_size,
+            color=colors_module.to_rgba(color, 0.9),
+            edgecolors="white",
+            linewidths=0.4,
+            zorder=3,
+        )
+    ax.set_xticks(positions, [str(level) for level in levels])
+    if xlabel is not None:
+        ax.set_xlabel(xlabel)
+    if ylabel is not None:
+        ax.set_ylabel(ylabel)
+    if title is not None:
+        ax.set_title(title)
+    if table is not None:
+        _draw_brackets(ax, table, levels, finite_values, label_format)
     return ax
+
+
+def gene_expression(
+    adata,
+    *,
+    gene,
+    groupby,
+    layer=None,
+    order=None,
+    test="wilcoxon",
+    paired=False,
+    correction="none",
+    comparisons=None,
+    label_format="p_star",
+    alternative="two-sided",
+    equal_var=False,
+    palette=None,
+    ax=None,
+):
+    """Expression box plot for one gene with ggpubr-style significance labels.
+
+    Two groups draw one bracket; more groups compare every pair by default.
+    Pass ``comparisons`` to restrict the brackets (and their order) and
+    ``test=None`` to draw boxes without tests. With ``paired=True`` samples are
+    matched by their order of appearance within each group.
+    """
+    if gene not in adata.var_names:
+        raise KeyError(f"Gene {gene!r} is not present in var_names.")
+    if groupby not in adata.obs:
+        raise KeyError(f"Grouping column {groupby!r} is not present in obs.")
+    values = expression_frame(adata, layer=layer)[gene]
+    return boxplot(
+        values.to_numpy(dtype=float),
+        adata.obs[groupby].to_numpy(),
+        test=test,
+        paired=paired,
+        correction=correction,
+        comparisons=comparisons,
+        order=order,
+        label_format=label_format,
+        alternative=alternative,
+        equal_var=equal_var,
+        palette=palette,
+        xlabel=str(groupby),
+        ylabel=None if layer is None else str(layer),
+        title=str(gene),
+        ax=ax,
+    )
 
 
 def enrichment(adata, *, key="ora", top_n=15, kind="dot", ax=None):

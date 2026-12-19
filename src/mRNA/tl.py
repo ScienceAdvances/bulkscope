@@ -13,6 +13,11 @@ from ._enrichment import activity as activity
 from ._enrichment import gsea as gsea
 from ._enrichment import ora as ora
 from ._enrichment import score_gene_sets as score_gene_sets
+from ._stats import adjust_pvalues as adjust_pvalues
+from ._stats import format_p_value as format_p_value
+from ._stats import pairwise_groups as pairwise_groups
+from ._stats import significance_stars as significance_stars
+from ._stats import test_two_groups as test_two_groups
 
 
 @dataclass
@@ -384,6 +389,71 @@ def label_significance(table, *, alpha=0.05, lfc_threshold=0):
     out.loc[sig & out.log2_fold_change.gt(lfc_threshold), "change"] = "Up"
     out.loc[sig & out.log2_fold_change.lt(-lfc_threshold), "change"] = "Down"
     return out
+
+
+def pairwise_tests(
+    adata,
+    *,
+    gene,
+    groupby,
+    layer=None,
+    method="wilcoxon",
+    paired=False,
+    correction="none",
+    comparisons=None,
+    order=None,
+    alternative="two-sided",
+    equal_var=False,
+    key_added=None,
+    copy=False,
+):
+    """Test one gene between groups and record the tidy result table.
+
+    By default every pair of groups is compared with a two-sided Wilcoxon
+    rank-sum test and no multiple-testing correction is applied. Pass explicit
+    ``(group1, group2)`` pairs to restrict comparisons and preserve their
+    order. The table is stored in ``adata.uns['mRNA'][key_added]``.
+    """
+    from .get import expression
+
+    adata = working(adata, copy)
+    if gene not in adata.var_names:
+        raise KeyError(f"Gene {gene!r} is not present in var_names.")
+    if groupby not in adata.obs:
+        raise KeyError(f"Grouping column {groupby!r} is not present in obs.")
+    values = expression(adata, layer=layer)[gene].to_numpy(dtype=float)
+    table = pairwise_groups(
+        values,
+        adata.obs[groupby].to_numpy(),
+        method=method,
+        paired=paired,
+        correction=correction,
+        comparisons=comparisons,
+        order=order,
+        alternative=alternative,
+        equal_var=equal_var,
+    )
+    key = key_added or f"pairwise_{str(gene).replace('/', '_')}"
+    record(
+        adata,
+        key,
+        {
+            "gene": str(gene),
+            "groupby": str(groupby),
+            "layer": layer,
+            "method": table.method.iloc[0],
+            "paired": bool(paired),
+            "correction": table.correction.iloc[0],
+            "comparisons": [[str(first), str(second)] for first, second in zip(
+                table.group1, table.group2, strict=True
+            )],
+            "order": [str(level) for level in order] if order is not None else None,
+            "alternative": alternative,
+            "equal_var": bool(equal_var),
+        },
+        table=table,
+    )
+    return table
 
 
 def cluster_genes(
