@@ -1,68 +1,19 @@
-"""GSEApy and decoupler adapters with explicit backgrounds and gene-set resources."""
+"""AnnData adapters for the framework-agnostic enrichment core.
+
+``tl.ora``, ``tl.gsea``, and ``tl.score_gene_sets`` only derive AnnData
+context (DE tables, mapped IDs, layers) and record provenance; the numerical
+work and table schema live in ``_enrich_core`` so other packages can call the
+same implementation through ``mr.enrich``.
+"""
 
 import hashlib
-import json
-from pathlib import Path
 from sys import maxsize
 
-import numpy as np
 import pandas as pd
 
 from ._core import dense, dependency, matrix, record, require_adata, working
-
-
-def read_gene_sets(gene_sets):
-    """Read and normalize a local GMT or a gene-set dictionary."""
-    if isinstance(gene_sets, dict):
-        out = {}
-        for term, genes in gene_sets.items():
-            if isinstance(genes, str):
-                raise TypeError("Each gene set must contain an iterable of gene IDs, not a string.")
-            out[str(term)] = sorted({str(x) for x in genes})
-    else:
-        path = Path(gene_sets)
-        if not path.is_file():
-            raise ValueError(f"Local gene-set GMT file does not exist: {path}")
-        out = {}
-        for line in path.read_text().splitlines():
-            if not line.strip():
-                continue
-            parts = line.split("\t")
-            if len(parts) < 3 or parts[0] in out:
-                raise ValueError("GMT terms must be unique and have a description and genes.")
-            out[parts[0]] = sorted(set(parts[2:]))
-    if not out or any(not genes for genes in out.values()):
-        raise ValueError("Nonempty gene sets are required.")
-    return out
-
-
-def _resource(sets, resource_version):
-    if not isinstance(resource_version, str) or not resource_version.strip():
-        raise ValueError("Declare a nonempty gene-set resource version.")
-    digest = hashlib.sha256(json.dumps(sets, sort_keys=True).encode()).hexdigest()
-    return {"resource_version": resource_version, "resource_sha256": digest, "n_sets": len(sets)}
-
-
-def _load_gene_set_resource(gp, gene_sets, resource_version, organism):
-    if (
-        isinstance(gene_sets, str)
-        and gene_sets.strip()
-        and "/" not in gene_sets
-        and "\\" not in gene_sets
-        and not gene_sets.lower().endswith(".gmt")
-        and not Path(gene_sets).exists()
-    ):
-        # Leave gene-set size filtering to the analysis backend.
-        downloaded = gp.get_library(name=gene_sets, organism=organism, max_size=maxsize)
-        sets = read_gene_sets(downloaded)
-        if resource_version is None:
-            resource_version = f"Enrichr:{organism}:{gene_sets}"
-        resource = _resource(sets, resource_version)
-        resource.update(enrichr_library=gene_sets, enrichr_organism=organism)
-        return sets, resource
-
-    sets = read_gene_sets(gene_sets)
-    return sets, _resource(sets, resource_version)
+from ._enrich_core import gsea_from_ranks, ora_from_lists, score_from_expression
+from ._enrich_core import read_gene_sets as read_gene_sets
 
 
 def _gene_ids(adata, genes, gene_id_col):
@@ -87,6 +38,8 @@ def ora(
     alpha=0.05,
     lfc_threshold=0,
     gene_id_col=None,
+    min_size=1,
+    max_size=maxsize,
     key_added="ora",
 ):
     """Run ORA with the tested-gene universe and an Enrichr library, GMT, or dict."""
@@ -96,8 +49,6 @@ def ora(
     require_adata(adata)
     if direction not in {"both", "up", "down"}:
         raise ValueError("direction must be both, up, or down.")
-    gp = dependency("gseapy", "enrichment")
-    sets, resource = _load_gene_set_resource(gp, gene_sets, resource_version, organism)
     de = label_significance(result(adata, de_key), alpha=alpha, lfc_threshold=lfc_threshold)
     eligible = de[de.status.eq("tested")].copy()
     mapped = _gene_ids(adata, eligible.gene, gene_id_col).to_numpy()
@@ -108,37 +59,26 @@ def ora(
         raise ValueError("No eligible tested genes map to the enrichment universe.")
     wanted = {"both": ["Up", "Down"], "up": ["Up"], "down": ["Down"]}[direction]
     genes = sorted(set(eligible.loc[eligible.change.isin(wanted), "mapped_gene"]))
-    if not genes or not any(set(genes).intersection(values) for values in sets.values()):
-        table = pd.DataFrame(
-            columns=[
-                "Gene_set",
-                "Term",
-                "Overlap",
-                "P-value",
-                "Adjusted P-value",
-                "Odds Ratio",
-                "Combined Score",
-                "Genes",
-            ]
-        )
-    else:
-        native = gp.enrich(
-            gene_list=genes, gene_sets=sets, background=background, outdir=None, no_plot=True
-        )
-        table = native.results.copy()
+    table, params = ora_from_lists(
+        genes,
+        universe=background,
+        gene_sets=gene_sets,
+        resource_version=resource_version,
+        organism=organism,
+        min_size=min_size,
+        max_size=max_size,
+    )
     record(
         adata,
         key_added,
         {
-            **resource,
+            **params,
             "de_key": de_key,
             "direction": direction,
             "alpha": alpha,
             "lfc_threshold": lfc_threshold,
             "gene_id_col": gene_id_col,
-            "background": background,
-            "selected_genes": genes,
-            "unmapped_tested_genes": len(de[de.status.eq("tested")]) - len(eligible),
+            "unmapped_tested_genes": int(de.status.eq("tested").sum()) - len(eligible),
         },
         backend="gseapy",
         table=table,
@@ -159,59 +99,43 @@ def gsea(
     seed=0,
     key_added="gsea",
     backend_options=None,
+    min_size=None,
+    max_size=None,
 ):
     """Run preranked GSEA with an Enrichr library, GMT, or dict and retain leading edges."""
     from .get import rank_genes
 
     require_adata(adata)
-    gp = dependency("gseapy", "enrichment")
-    sets, resource = _load_gene_set_resource(gp, gene_sets, resource_version, organism)
     rank = rank_genes(adata, key=de_key, score=score)
     input_rank_size = len(rank)
     mapped = _gene_ids(adata, rank.index, gene_id_col)
     rank.index = mapped.to_numpy()
     rank = rank[rank.index != ""]
-    if rank.index.duplicated().any():
-        if duplicate_policy != "mean":
-            raise ValueError(
-                "Mapped ranks contain duplicate gene IDs; set duplicate_policy='mean' explicitly."
-            )
-        rank = rank.groupby(level=0).mean().sort_values(ascending=False, kind="stable")
-    if not len(rank) or not np.isfinite(rank).all():
-        raise ValueError("A finite, nonempty ranked gene list is required.")
-    opts = {"threads": 1, **(backend_options or {})}
-    native = gp.prerank(rnk=rank, gene_sets=sets, outdir=None, no_plot=True, seed=seed, **opts)
-    table = native.res2d.copy()
-    # GSEApy may expose numeric output as object dtype; make HDF5 serialization explicit.
-    for col in ("ES", "NES", "NOM p-val", "FDR q-val", "FWER p-val"):
-        if col in table:
-            table[col] = pd.to_numeric(table[col])
+    table, profiles, ordered, core_params = gsea_from_ranks(
+        rank,
+        gene_sets=gene_sets,
+        resource_version=resource_version,
+        organism=organism,
+        seed=seed,
+        duplicate_policy=duplicate_policy,
+        min_size=min_size,
+        max_size=max_size,
+        backend_options=backend_options,
+    )
     record(
         adata,
         key_added,
         {
-            **resource,
+            **core_params,
             "de_key": de_key,
             "score": score,
             "gene_id_col": gene_id_col,
-            "seed": seed,
-            "duplicate_policy": duplicate_policy,
             "unmapped_rank_genes": input_rank_size - int(mapped.ne("").sum()),
-            "collapsed_rank_genes": int(mapped.ne("").sum()) - len(rank),
-            "tied_ranks": int(rank.duplicated().sum()),
-            "backend_options": opts,
-            "ranked_gene_ids": list(rank.index),
+            "collapsed_rank_genes": int(mapped.ne("").sum()) - len(ordered),
         },
         backend="gseapy",
         table=table,
     )
-    profiles = {}
-    for i, (term, values) in enumerate(native.results.items()):
-        profiles[f"set_{i}"] = {
-            "term": str(term),
-            "running_score": np.asarray(values["RES"], dtype=float),
-            "hits": np.asarray(values["hits"], dtype=int),
-        }
     adata.uns["mRNA"][key_added]["profiles"] = profiles
     return table
 
@@ -237,8 +161,6 @@ def score_gene_sets(
         raise ValueError("method must be ssgsea or gsva.")
     if input_type == "counts":
         raise ValueError("Normalize expression before sample-level gene-set scoring.")
-    gp = dependency("gseapy", "enrichment")
-    sets, resource = _load_gene_set_resource(gp, gene_sets, resource_version, organism)
     expression = pd.DataFrame(
         dense(matrix(adata, layer, input_type=input_type)).T,
         index=adata.var_names,
@@ -246,35 +168,21 @@ def score_gene_sets(
     )
     expression.index = _gene_ids(adata, expression.index, gene_id_col).to_numpy()
     expression = expression[expression.index != ""]
-    if not expression.index.is_unique:
-        raise ValueError("Sample scoring requires unique mapped gene IDs.")
-    opts = {"threads": 1, **(backend_options or {})}
-    if method == "ssgsea":
-        native = gp.ssgsea(expression, sets, outdir=None, no_plot=True, seed=seed, **opts)
-        value_col = "NES"
-    else:
-        native = gp.gsva(expression, sets, outdir=None, seed=seed, **opts)
-        value_col = "ES"
-    scores = (
-        native.res2d.pivot(index="Name", columns="Term", values=value_col)
-        .reindex(adata.obs_names)
-        .astype(float)
+    scores, params = score_from_expression(
+        expression,
+        gene_sets=gene_sets,
+        method=method,
+        resource_version=resource_version,
+        organism=organism,
+        seed=seed,
+        backend_options=backend_options,
     )
     key_added = key_added or f"score_{method}"
     adata.obsm[key_added] = scores
     record(
         adata,
         key_added,
-        {
-            **resource,
-            "layer": layer,
-            "input_type": input_type,
-            "gene_id_col": gene_id_col,
-            "method": method,
-            "seed": seed,
-            "score_type": value_col,
-            "backend_options": opts,
-        },
+        {**params, "layer": layer, "input_type": input_type, "gene_id_col": gene_id_col},
         backend="gseapy",
     )
     return adata
@@ -287,7 +195,7 @@ def activity(
     method="ulm",
     layer,
     input_type,
-    resource_version,
+    resource_version=None,
     key_added=None,
     copy=False,
     backend_options=None,
@@ -296,10 +204,14 @@ def activity(
     from anndata import AnnData
 
     adata = working(adata, copy)
-    if method not in {"ulm", "mlm", "viper", "aucell"}:
-        raise ValueError("Supported activity methods: ulm, mlm, viper, aucell.")
+    if method not in {"ulm", "mlm", "viper", "aucell", "gsva", "zscore"}:
+        raise ValueError(
+            "Supported activity methods: ulm, mlm, viper, aucell, gsva, zscore."
+        )
     if input_type == "counts":
         raise ValueError("Normalize expression before activity scoring.")
+    if not isinstance(resource_version, str) or not resource_version.strip():
+        raise ValueError("Declare a nonempty network resource version.")
     dc = dependency("decoupler", "activity")
     if not {"source", "target"}.issubset(network.columns):
         raise ValueError("Network columns source and target are required.")

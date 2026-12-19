@@ -7,6 +7,10 @@ import pandas as pd
 from scipy import stats
 
 from . import _limma
+from ._activity import activity_de as activity_de
+from ._activity import clear_network_cache as clear_network_cache
+from ._activity import consensus_activity as consensus_activity
+from ._activity import network as network
 from ._core import dense, dependency, matrix, record, require_adata, working
 from ._design import build_design, contrast_vector
 from ._enrichment import activity as activity

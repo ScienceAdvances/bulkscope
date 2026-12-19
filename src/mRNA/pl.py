@@ -11,7 +11,16 @@ from ._stats import (
     pairwise_groups,
     resolve_levels,
 )
-from ._theme import color_cycle
+from ._theme import (
+    apply_axes_style,
+    color_cycle,
+    diverging_cmap,
+    get_theme,
+    sequential_cmap,
+)
+from ._theme import reset_theme as reset_theme
+from ._theme import set_theme as set_theme
+from ._theme import use_theme as use_theme
 from .get import expression as expression_frame
 from .get import result
 
@@ -21,72 +30,166 @@ def _axes(ax=None, figsize=(5, 4)):
     return ax if ax is not None else plt.subplots(figsize=figsize)[1]
 
 
-def volcano(adata, *, key="de", alpha=0.05, lfc_threshold=0, ax=None):
+def _style_colorbar(colorbar):
+    theme = get_theme()
+    colorbar.ax.tick_params(labelsize=theme["tick_size"], colors=theme["muted_color"], width=0.7)
+    colorbar.outline.set_visible(False)
+    colorbar.set_label(colorbar.ax.get_ylabel(), color=theme["text_color"], fontsize=theme["label_size"])
+    return colorbar
+
+
+def volcano(adata, *, key="de", alpha=0.05, lfc_threshold=0, label_top=0, ax=None):
+    """Volcano plot with threshold guides, counts, and optional top-gene labels."""
     from .tl import label_significance
 
+    if label_top < 0:
+        raise ValueError("label_top must be nonnegative.")
     table = label_significance(result(adata, key), alpha=alpha, lfc_threshold=lfc_threshold)
-    ax = _axes(ax)
-    for label, color in {"NS": "#999999", "Up": "#D55E00", "Down": "#0072B2"}.items():
+    theme = get_theme()
+    ax = _axes(ax, figsize=(5.4, 4.6))
+    table["neg_log10"] = -np.log10(table.adj_p_value.clip(lower=np.finfo(float).tiny))
+    styles = {
+        "NS": (theme["ns_color"], 14, 0.65),
+        "Down": (theme["down_color"], 18, 0.8),
+        "Up": (theme["up_color"], 18, 0.8),
+    }
+    for label in ("NS", "Down", "Up"):
         rows = table[table.change.eq(label)]
+        color, size, opacity = styles[label]
         ax.scatter(
             rows.log2_fold_change,
-            -np.log10(rows.adj_p_value.clip(lower=np.finfo(float).tiny)),
-            s=12,
+            rows.neg_log10,
+            s=size,
             color=color,
-            alpha=0.65,
-            label=label,
+            alpha=opacity,
+            edgecolors="none",
+            label=f"{label} ({len(rows)})",
             rasterized=True,
+            zorder=2 if label == "NS" else 3,
         )
-    ax.axhline(-np.log10(alpha), ls="--", color="#555555", lw=0.8)
+    guide = "#8A939C"
+    ax.axhline(-np.log10(alpha), ls=(0, (4, 3)), color=guide, lw=0.8, zorder=1)
     if lfc_threshold:
         for x in (-lfc_threshold, lfc_threshold):
-            ax.axvline(x, ls="--", color="#555555", lw=0.8)
+            ax.axvline(x, ls=(0, (4, 3)), color=guide, lw=0.8, zorder=1)
+    if label_top:
+        shown = table[table.change.ne("NS")].sort_values("adj_p_value").head(label_top)
+        if shown.empty:
+            shown = table.sort_values("adj_p_value").head(label_top)
+        for row in shown.itertuples(index=False):
+            ax.annotate(
+                str(row.gene),
+                (row.log2_fold_change, row.neg_log10),
+                xytext=(3, 3),
+                textcoords="offset points",
+                fontsize=max(7.0, theme["tick_size"] - 1.5),
+                color=theme["text_color"],
+                zorder=4,
+            )
     ax.set(xlabel="Log2 fold change", ylabel="−log10 adjusted p-value")
-    ax.legend(frameon=False)
+    ax.legend(
+        frameon=False,
+        loc="upper left",
+        fontsize=theme["tick_size"],
+        handletextpad=0.4,
+        borderaxespad=0.6,
+    )
+    apply_axes_style(ax, grid="y")
     return ax
 
 
-def ma(adata, *, key="de", alpha=0.05, ax=None):
+def ma(adata, *, key="de", alpha=0.05, lfc_threshold=0, ax=None):
+    """MA plot colouring significant genes by fold-change direction."""
     table = result(adata, key)
-    ax = _axes(ax)
-    colors = np.where(table.adj_p_value.lt(alpha), "#D55E00", "#999999")
+    theme = get_theme()
+    ax = _axes(ax, figsize=(5.4, 4.2))
+    significant = table.adj_p_value.lt(alpha)
+    up = significant & table.log2_fold_change.gt(lfc_threshold)
+    down = significant & table.log2_fold_change.lt(-lfc_threshold)
+    other = ~(up | down)
     ax.scatter(
-        table.mean_expression, table.log2_fold_change, c=colors, s=12, alpha=0.6, rasterized=True
+        table.mean_expression[other],
+        table.log2_fold_change[other],
+        s=12,
+        color=theme["ns_color"],
+        alpha=0.65,
+        edgecolors="none",
+        rasterized=True,
+        label=f"Other ({int(other.sum())})",
     )
-    ax.axhline(0, color="#555555", lw=0.8)
+    for mask, color, label in (
+        (down, theme["down_color"], "Down"),
+        (up, theme["up_color"], "Up"),
+    ):
+        ax.scatter(
+            table.mean_expression[mask],
+            table.log2_fold_change[mask],
+            s=16,
+            color=color,
+            alpha=0.8,
+            edgecolors="none",
+            rasterized=True,
+            label=f"{label} ({int(mask.sum())})",
+        )
+    ax.axhline(0, color="#8A939C", lw=0.8, zorder=1)
+    if lfc_threshold:
+        for y in (-lfc_threshold, lfc_threshold):
+            ax.axhline(y, ls=(0, (4, 3)), color="#8A939C", lw=0.7, zorder=1)
     kind = table.mean_expression_type.iloc[0]
-    ax.set(xlabel=kind.replace("_", " "), ylabel="Log2 fold change")
+    ax.set(xlabel=str(kind).replace("_", " "), ylabel="Log2 fold change")
+    ax.legend(frameon=False, loc="upper right", fontsize=theme["tick_size"], handletextpad=0.4)
+    apply_axes_style(ax, grid="y")
     return ax
 
 
 def embedding(adata, *, basis="X_pca", color=None, components=(0, 1), ax=None):
+    """Sample embedding coloured by a categorical label or numeric covariate."""
     require_adata(adata)
     coords = np.asarray(adata.obsm[basis])
     if min(components) < 0 or max(components) >= coords.shape[1]:
         raise ValueError("Requested embedding components are unavailable.")
-    ax = _axes(ax)
+    theme = get_theme()
+    ax = _axes(ax, figsize=(5.4, 4.4))
+    point_kwargs = {"s": 32, "alpha": 0.88, "edgecolors": "white", "linewidths": 0.45}
     if color is None:
-        ax.scatter(coords[:, components[0]], coords[:, components[1]], s=35)
+        ax.scatter(coords[:, components[0]], coords[:, components[1]], color=theme["palette"][0], **point_kwargs)
     elif pd.api.types.is_numeric_dtype(adata.obs[color]):
         points = ax.scatter(
-            coords[:, components[0]], coords[:, components[1]], c=adata.obs[color], s=35
+            coords[:, components[0]],
+            coords[:, components[1]],
+            c=adata.obs[color],
+            cmap=sequential_cmap(),
+            **point_kwargs,
         )
-        ax.figure.colorbar(points, ax=ax, label=color)
+        _style_colorbar(ax.figure.colorbar(points, ax=ax, label=color, pad=0.02))
     else:
-        for level in pd.unique(adata.obs[color]):
+        levels = list(pd.unique(adata.obs[color]))
+        for level, level_color in zip(levels, color_cycle(len(levels)), strict=True):
             mask = adata.obs[color].eq(level).to_numpy()
             ax.scatter(
-                coords[mask, components[0]], coords[mask, components[1]], label=str(level), s=35
+                coords[mask, components[0]],
+                coords[mask, components[1]],
+                label=str(level),
+                color=level_color,
+                **point_kwargs,
             )
-        ax.legend(title=color, frameon=False)
+        ax.legend(
+            title=color,
+            frameon=False,
+            fontsize=theme["tick_size"],
+            title_fontsize=theme["label_size"],
+            loc="best",
+        )
     ax.set(
         xlabel=f"{basis.removeprefix('X_').upper()} {components[0] + 1}",
         ylabel=f"{basis.removeprefix('X_').upper()} {components[1] + 1}",
     )
+    apply_axes_style(ax)
     return ax
 
 
 def heatmap(adata, *, genes, layer, zscore=False, cluster_samples=False, ax=None):
+    """Gene-by-sample heat map with white cell borders and a styled colour bar."""
     table = expression_frame(adata, layer=layer).loc[:, list(genes)]
     if cluster_samples:
         from scipy.cluster.hierarchy import leaves_list, linkage
@@ -96,11 +199,28 @@ def heatmap(adata, *, genes, layer, zscore=False, cluster_samples=False, ax=None
     if zscore:
         std = values.std(axis=1, keepdims=True)
         values = (values - values.mean(axis=1, keepdims=True)) / np.where(std > 0, std, 1)
+    theme = get_theme()
     ax = _axes(ax, figsize=(7, max(3, len(genes) * 0.25)))
-    image = ax.imshow(values, aspect="auto", cmap="RdBu_r" if zscore else "viridis")
+    image = ax.imshow(
+        values,
+        aspect="auto",
+        cmap=diverging_cmap() if zscore else "viridis",
+        vmin=-2.5 if zscore else None,
+        vmax=2.5 if zscore else None,
+        interpolation="nearest",
+    )
     ax.set_xticks(np.arange(len(table)), table.index, rotation=90)
     ax.set_yticks(np.arange(len(table.columns)), table.columns)
-    ax.figure.colorbar(image, ax=ax, label="Gene z-score" if zscore else layer)
+    apply_axes_style(ax, despine=False)
+    for spine in ax.spines.values():
+        spine.set_visible(False)
+    ax.tick_params(length=0, labelsize=theme["tick_size"])
+    ax.set_xticks(np.arange(-0.5, len(table), 1), minor=True)
+    ax.set_yticks(np.arange(-0.5, len(table.columns), 1), minor=True)
+    ax.grid(which="minor", color="white", linewidth=0.5, alpha=0.7)
+    ax.tick_params(which="minor", length=0)
+    colorbar = ax.figure.colorbar(image, ax=ax, label="Gene z-score" if zscore else layer, shrink=0.9, pad=0.02)
+    _style_colorbar(colorbar)
     return ax
 
 
@@ -350,18 +470,27 @@ def cluster_heatmap(adata, *, key="gene_clusters", show_trend=True):
 
 
 def correlation(adata, *, key="sample_correlation", ax=None):
+    """Sample-by-sample correlation matrix with a diverging colour scale."""
     values = np.asarray(adata.obsp[key])
+    theme = get_theme()
     ax = _axes(ax, figsize=(6, 5))
-    image = ax.imshow(values, cmap="RdBu_r", vmin=-1, vmax=1)
+    image = ax.imshow(values, cmap=diverging_cmap(), vmin=-1, vmax=1)
     ax.set_xticks(np.arange(adata.n_obs), adata.obs_names, rotation=90)
     ax.set_yticks(np.arange(adata.n_obs), adata.obs_names)
-    ax.figure.colorbar(image, ax=ax, label="Sample correlation")
+    apply_axes_style(ax, despine=False)
+    for spine in ax.spines.values():
+        spine.set_visible(False)
+    ax.tick_params(length=0, labelsize=theme["tick_size"])
+    colorbar = ax.figure.colorbar(image, ax=ax, label="Sample correlation", shrink=0.82, pad=0.03)
+    _style_colorbar(colorbar)
     return ax
 
 
 def qc(adata):
+    """QC bar panels styled with the active theme."""
     require_adata(adata)
     plt = dependency("matplotlib.pyplot", "plot")
+    theme = get_theme()
     fig, axes = plt.subplots(1, 2, figsize=(9, 3.5), layout="constrained")
     input_type = adata.uns["mRNA"]["qc"]["parameters"]["input_type"]
     if input_type in {"counts", "estimated_counts"}:
@@ -372,14 +501,24 @@ def qc(adata):
             ("Median expression", "Expression SD"),
         )
     for ax, column, label in zip(axes, columns, labels, strict=True):
-        ax.bar(np.arange(adata.n_obs), adata.obs[column], color="#0072B2")
+        ax.bar(
+            np.arange(adata.n_obs),
+            adata.obs[column],
+            color=theme["palette"][0],
+            alpha=0.88,
+            width=0.68,
+            edgecolor="white",
+            linewidth=0.6,
+        )
         ax.set_xticks(np.arange(adata.n_obs), adata.obs_names, rotation=90)
         ax.set_ylabel(label)
+        apply_axes_style(ax, grid="y")
     return fig
 
 
 def _draw_brackets(ax, table, levels, values, label_format):
     label_format = normalize_label_format(label_format)
+    theme = get_theme()
     y_min, y_max = float(np.min(values)), float(np.max(values))
     span = y_max - y_min
     if not np.isfinite(span) or span <= 0:
@@ -406,7 +545,7 @@ def _draw_brackets(ax, table, levels, values, label_format):
         ax.plot(
             [x1, x1, x2, x2],
             [y - tick, y, y, y - tick],
-            color="#4A5560",
+            color=theme["significance_color"],
             lw=0.9,
             clip_on=False,
             zorder=4,
@@ -417,8 +556,8 @@ def _draw_brackets(ax, table, levels, values, label_format):
             format_p_value(row.p_adj, label_format),
             ha="center",
             va="bottom",
-            fontsize=8.5,
-            color="#2F3740",
+            fontsize=max(7.5, theme["tick_size"] - 0.5),
+            color=theme["text_color"],
             zorder=5,
         )
     low, high = ax.get_ylim()
@@ -489,6 +628,7 @@ def boxplot(
     if len(colors) < len(levels):
         raise ValueError("palette must provide at least one color per group.")
     colors_module = dependency("matplotlib.colors", "plot")
+    theme = get_theme()
     ax = _axes(ax, figsize=(max(3.6, 0.95 * len(levels) + 2.0), 4.2))
     positions = np.arange(1, len(levels) + 1)
     boxes = ax.boxplot(
@@ -497,16 +637,17 @@ def boxplot(
         widths=width,
         patch_artist=True,
         showfliers=False,
-        medianprops={"color": "#2F3740", "linewidth": 1.3},
-        whiskerprops={"color": "#5C6773", "linewidth": 1.0},
-        capprops={"color": "#5C6773", "linewidth": 1.0},
+        medianprops={"color": theme["text_color"], "linewidth": 1.35},
+        whiskerprops={"color": theme["muted_color"], "linewidth": 1.0},
+        capprops={"color": theme["muted_color"], "linewidth": 1.0},
         boxprops={"linewidth": 1.0},
     )
     rng = np.random.default_rng(0)
     for index, (group_values, box) in enumerate(zip(grouped, boxes["boxes"], strict=True)):
         color = colors[index]
-        box.set_facecolor(colors_module.to_rgba(color, 0.28))
+        box.set_facecolor(colors_module.to_rgba(color, 0.26))
         box.set_edgecolor(color)
+        box.set_linewidth(1.1)
         offsets = (
             rng.uniform(-jitter, jitter, size=len(group_values))
             if jitter
@@ -528,6 +669,7 @@ def boxplot(
         ax.set_ylabel(ylabel)
     if title is not None:
         ax.set_title(title)
+    apply_axes_style(ax, grid=False)
     if table is not None:
         _draw_brackets(ax, table, levels, finite_values, label_format)
     return ax
@@ -581,24 +723,204 @@ def gene_expression(
     )
 
 
-def enrichment(adata, *, key="ora", top_n=15, kind="dot", ax=None):
+def _enrichment_table(source, key):
+    if isinstance(source, pd.DataFrame):
+        return source.copy(), dict(getattr(source, "attrs", {}).get("mRNA", {}) or {})
+    table = result(source, key)
+    entry = source.uns.get("mRNA", {}).get(key, {})
+    return table, dict(entry.get("parameters", {}) or {})
+
+
+def _enrichment_label_handles(levels, counts, scale):
+    colors_module = dependency("matplotlib.colors", "plot")
+    lines = dependency("matplotlib.lines", "plot")
+    theme = get_theme()
+    fill = colors_module.to_rgba(theme["sequential"][2])
+    return [
+        lines.Line2D(
+            [],
+            [],
+            marker="o",
+            linestyle="none",
+            markerfacecolor=fill,
+            markeredgecolor=theme["text_color"],
+            markeredgewidth=0.55,
+            markersize=np.sqrt(scale(level)),
+            label=f"{level:g}",
+        )
+        for level in levels
+    ]
+
+
+def enrichment(source, *, key="ora", top_n=15, kind="dot", wrap_width=35, ax=None):
+    """Enrichplot-style dot or bar plot for ORA results.
+
+    ``source`` is an AnnData with recorded results or a DataFrame returned by
+    ``mr.enrich.ora`` / ``mr.tl.ora``. Dot plots put GeneRatio on x, terms on y,
+    gene count on dot area, and -log10 adjusted p-value on colour; tables
+    without GeneRatio/Count fall back to -log10 p on x. Bar plots show
+    -log10 adjusted p-values, coloured by significance, with gene counts at the
+    bar ends. Terms are taken in ascending adjusted p-value order (smallest on
+    top) and long labels wrap at ``wrap_width`` characters.
+    """
     if top_n < 1 or kind not in {"dot", "bar"}:
         raise ValueError("Use top_n >= 1 and kind='dot' or 'bar'.")
-    table = result(adata, key)
-    ax = _axes(ax, figsize=(6, max(3, min(top_n, len(table)) * 0.3)))
+    if wrap_width is not None and wrap_width < 1:
+        raise ValueError("wrap_width must be >= 1 or None.")
+    table, params = _enrichment_table(source, key)
+    theme = get_theme()
+    ax = _axes(ax, figsize=(7.2, max(2.6, 1.1 + 0.33 * min(top_n, max(len(table), 1)))))
     if table.empty:
-        ax.text(0.5, 0.5, "No enrichment results", transform=ax.transAxes, ha="center")
+        ax.text(
+            0.5,
+            0.5,
+            "No enrichment results",
+            transform=ax.transAxes,
+            ha="center",
+            va="center",
+            color=theme["muted_color"],
+        )
+        ax.set_axis_off()
         return ax
-    pcol = "Adjusted P-value" if "Adjusted P-value" in table else "FDR q-val"
-    table = table.sort_values(pcol).head(top_n).iloc[::-1]
-    x = -np.log10(pd.to_numeric(table[pcol]).clip(lower=np.finfo(float).tiny))
+    p_column = "Adjusted P-value" if "Adjusted P-value" in table.columns else "FDR q-val"
+    if p_column not in table.columns or "Term" not in table.columns:
+        raise ValueError("Enrichment plots require Term and an adjusted p-value column.")
+    table = table.assign(
+        _p=pd.to_numeric(table[p_column], errors="coerce"), _term=table["Term"].astype(str)
+    )
+    table = table.loc[table._p.between(0, 1) & table._term.ne("")]
+    table = table.sort_values("_p", kind="stable").head(top_n).iloc[::-1]
+    if table.empty:
+        ax.text(
+            0.5,
+            0.5,
+            "No plottable enrichment results",
+            transform=ax.transAxes,
+            ha="center",
+            va="center",
+            color=theme["muted_color"],
+        )
+        ax.set_axis_off()
+        return ax
+    count = pd.Series(np.nan, index=table.index, dtype=float)
+    if "Count" in table.columns:
+        count = pd.to_numeric(table["Count"], errors="coerce")
+    elif "Overlap" in table.columns:
+        count = pd.to_numeric(
+            table["Overlap"].astype(str).str.extract(r"^\s*(\d+)")[0], errors="coerce"
+        )
+    ratio = pd.Series(np.nan, index=table.index, dtype=float)
+    if "GeneRatio" in table.columns:
+        ratio = pd.to_numeric(table["GeneRatio"], errors="coerce")
+    elif "n_selected" in params and count.notna().any():
+        ratio = count / float(params["n_selected"])
+    score = -np.log10(table._p.clip(lower=np.finfo(float).tiny))
+    colors_module = dependency("matplotlib.colors", "plot")
+    cmap = sequential_cmap()
+    label = _gsea_labels(table._term, wrap_width)
     y = np.arange(len(table))
-    if kind == "bar":
-        ax.barh(y, x, color="#0072B2")
+    if kind == "dot":
+        if ratio.notna().any():
+            x, x_label = ratio, "GeneRatio"
+        else:
+            x, x_label = score, "−log10 adjusted p-value"
+        if count.notna().any():
+            counts = count.fillna(count.min()).to_numpy(dtype=float)
+            low, high = counts.min(), counts.max()
+            area = 50 + 220 * (counts - low) / max(high - low, 1e-9)
+
+            def scale(level, low=low, high=high):
+                return 50 + 220 * (level - low) / max(high - low, 1e-9)
+
+            legend_levels = np.unique(np.quantile(counts, [0, 0.5, 1], method="nearest"))
+        else:
+            counts = np.ones(len(table))
+            area = np.full(len(table), 95.0)
+
+            def scale(level):
+                return 95.0
+
+            legend_levels = None
+        norm = colors_module.Normalize(
+            vmin=float(score.min()), vmax=float(max(score.max(), score.min() + 1e-9))
+        )
+        points = ax.scatter(
+            x,
+            y,
+            s=area,
+            c=score,
+            cmap=cmap,
+            norm=norm,
+            edgecolors=theme["text_color"],
+            linewidths=0.55,
+            zorder=3,
+        )
+        ax.set_xlabel(x_label)
+        colorbar = ax.figure.colorbar(
+            points, ax=ax, label="−log10 adjusted p-value", pad=0.02, fraction=0.05
+        )
+        _style_colorbar(colorbar)
+        if legend_levels is not None:
+            handles = _enrichment_label_handles(legend_levels, counts, scale)
+            ax.legend(
+                handles=handles,
+                title="Count",
+                loc="lower left",
+                bbox_to_anchor=(0, 1.015),
+                ncols=len(handles),
+                frameon=False,
+                borderaxespad=0,
+                fontsize=theme["tick_size"],
+                title_fontsize=theme["tick_size"],
+            )
+        span = float(x.max() - x.min())
+        ax.set_xlim(
+            left=min(0.0, float(x.min())) if float(x.min()) >= 0 else float(x.min()) - 0.05 * (span or 1),
+            right=float(x.max()) + (0.18 * span if span else abs(float(x.max()) or 1.0) * 0.12),
+        )
     else:
-        ax.scatter(x, y, s=60, c=x, cmap="viridis")
-    ax.set_yticks(y, table.Term)
-    ax.set_xlabel("−log10 adjusted p-value")
+        norm = colors_module.Normalize(
+            vmin=float(score.min()), vmax=float(max(score.max(), score.min() + 1e-9))
+        )
+        ax.barh(
+            y,
+            score,
+            height=0.62,
+            color=cmap(norm(score.to_numpy())),
+            edgecolor=theme["text_color"],
+            linewidth=0.4,
+        )
+        ax.set_xlabel("−log10 adjusted p-value")
+        if count.notna().any():
+            offset = max(float(score.max()), 1e-9) * 0.018
+            for index, (value, number) in enumerate(zip(score, count, strict=True)):
+                if np.isfinite(number):
+                    ax.text(
+                        value + offset,
+                        index,
+                        f"{int(number)}",
+                        va="center",
+                        ha="left",
+                        fontsize=max(7.5, theme["tick_size"] - 0.5),
+                        color=theme["muted_color"],
+                    )
+        right = float(score.max()) * 1.14 if float(score.max()) > 0 else 1.0
+        ax.set_xlim(0, right)
+        scalar = dependency("matplotlib.cm", "plot").ScalarMappable(norm=norm, cmap=cmap)
+        scalar.set_array([])
+        colorbar = ax.figure.colorbar(
+            scalar, ax=ax, label="−log10 adjusted p-value", pad=0.02, fraction=0.05
+        )
+        _style_colorbar(colorbar)
+    ax.set_yticks(y, label)
+    ax.set_ylim(-0.65, len(table) - 0.35)
+    ax.tick_params(axis="y", length=0, pad=6)
+    apply_axes_style(ax, grid=False, despine=False)
+    ax.spines[["top", "right", "left"]].set_visible(False)
+    ax.spines["bottom"].set_color(theme["axis_color"])
+    if kind == "dot" and ratio.notna().any():
+        ax.grid(axis="x", color=theme["grid_color"], linewidth=0.7)
+        ax.set_axisbelow(True)
     return ax
 
 
@@ -649,19 +971,29 @@ def gsea_dotplot(adata, *, key="gsea", top_n=15, wrap_width=35, ax=None):
     zero_level = strongest + 1 if pd.notna(strongest) else 1
     score = score.fillna(zero_level)
     y = np.arange(len(table))
-    ax.axvline(0, color="#777777", lw=0.8, ls="--", zorder=0)
+    ax.axvline(0, color="#8A939C", lw=0.85, ls=(0, (4, 3)), zorder=0)
     points = ax.scatter(
-        table.NES, y, c=score, s=35 + 145 * score / max(score.max(), 1), cmap="viridis"
+        table.NES,
+        y,
+        c=score,
+        s=35 + 145 * score / max(score.max(), 1),
+        cmap=sequential_cmap(),
+        edgecolors="white",
+        linewidths=0.55,
+        zorder=3,
     )
     ax.set_yticks(y, _gsea_labels(table.Term, wrap_width))
     ax.set_ylim(-0.65, len(table) - 0.35)
-    colorbar = ax.figure.colorbar(points, ax=ax, label="−log10(FDR q-value)")
+    colorbar = ax.figure.colorbar(points, ax=ax, label="−log10(FDR q-value)", pad=0.02, fraction=0.045)
     if fdr.eq(0).any():
         ticks = sorted({tick for tick in colorbar.get_ticks() if score.min() <= tick < zero_level})
         if fdr.gt(0).any() and not ticks:
             ticks = [strongest]
         tick_labels = [f"{tick:g}" for tick in ticks] + ["0 FDR"]
         colorbar.set_ticks([*ticks, zero_level], labels=tick_labels)
+    _style_colorbar(colorbar)
+    ax.tick_params(axis="y", length=0, pad=6)
+    apply_axes_style(ax, grid=False)
     if use_default_layout:
         ax.figure.tight_layout()
     return ax
@@ -705,6 +1037,7 @@ def gsea_bubbleplot(adata, *, key="gsea", top_n=15, wrap_width=32, ax=None):
     table = table.sort_values(["p", "abs_nes"], ascending=[True, False]).head(top_n)
 
     own_axes = ax is None
+    theme = get_theme()
     ax = _axes(ax, figsize=(8.5, max(2.9, 1.5 + 0.39 * len(table))))
     ax.set_xlabel("NES")
     if table.empty:
@@ -712,22 +1045,21 @@ def gsea_bubbleplot(adata, *, key="gsea", top_n=15, wrap_width=32, ax=None):
         return ax
 
     colors = dependency("matplotlib.colors", "plot")
-    lines = dependency("matplotlib.lines", "plot")
     counts = table["count"].to_numpy()
     area_per_gene = 155 / counts.max()
     y = np.arange(len(table))
-    ax.axvline(0, color="#677383", lw=0.9, ls="--", zorder=1)
+    ax.axvline(0, color="#8A939C", lw=0.9, ls=(0, (4, 3)), zorder=1)
     ax.set_axisbelow(True)
-    ax.grid(axis="y", color="#E5EAEF", lw=0.8)
+    ax.grid(axis="y", color=theme["grid_color"], lw=0.8)
     norm = colors.Normalize(vmin=0, vmax=table.p.max() or 1)
     points = ax.scatter(
         table.nes,
         y,
         c=table.p,
         s=24 + area_per_gene * counts,
-        cmap="viridis",
+        cmap=sequential_cmap(),
         norm=norm,
-        edgecolors="#344252",
+        edgecolors=theme["text_color"],
         linewidths=0.55,
         zorder=2,
     )
@@ -740,13 +1072,13 @@ def gsea_bubbleplot(adata, *, key="gsea", top_n=15, wrap_width=32, ax=None):
 
     count_levels = np.unique(np.quantile(counts, [0, 0.5, 1], method="nearest"))
     handles = [
-        lines.Line2D(
+        dependency("matplotlib.lines", "plot").Line2D(
             [],
             [],
             marker="o",
             linestyle="none",
             markerfacecolor="#E2E8F0",
-            markeredgecolor="#344252",
+            markeredgecolor=theme["text_color"],
             markeredgewidth=0.55,
             markersize=np.sqrt(24 + area_per_gene * count),
             label=f"{count:g}",
@@ -761,23 +1093,32 @@ def gsea_bubbleplot(adata, *, key="gsea", top_n=15, wrap_width=32, ax=None):
         ncols=len(handles),
         frameon=False,
         borderaxespad=0,
+        fontsize=theme["tick_size"],
+        title_fontsize=theme["tick_size"],
     )
     colorbar = ax.figure.colorbar(points, ax=ax, label="Nominal p-value", pad=0.04, fraction=0.055)
     if table.p.eq(0).all():
         colorbar.set_ticks([0])
+    _style_colorbar(colorbar)
     if own_axes:
         ax.figure.tight_layout()
     return ax
 
 
 def gsea(adata, *, term, key="gsea", ax=None):
-    """Plot the running enrichment score over a separate hit and rank strip."""
+    """Plot the running enrichment score over a separate hit and rank strip.
+
+    When the matching GSEA result row is recorded, NES, nominal p-value, and
+    FDR are printed in the panel and the peak of the running score is marked
+    with the sign-matched accent colour.
+    """
     profiles = adata.uns["mRNA"][key]["profiles"]
     profile = next((x for x in profiles.values() if x["term"] == term), None)
     if profile is None:
         raise KeyError(f"No enrichment profile for {term!r}.")
+    theme = get_theme()
+    plt = dependency("matplotlib.pyplot", "plot")
     if ax is None:
-        plt = dependency("matplotlib.pyplot", "plot")
         _, (ax, strip) = plt.subplots(
             2,
             figsize=(7, 3.9),
@@ -790,25 +1131,236 @@ def gsea(adata, *, term, key="gsea", ax=None):
         divider = axes_grid.make_axes_locatable(ax)
         strip = divider.append_axes("bottom", size="20%", pad=0.09, sharex=ax)
 
-    values = profile["running_score"]
+    values = np.asarray(profile["running_score"], dtype=float)
     hits = np.asarray(profile["hits"]) + 1
     ranks = np.arange(1, len(values) + 1)
-    ax.axhline(0, color="#687584", lw=0.9, ls="--")
-    ax.plot(ranks, values, color="#127C71", lw=1.65)
-    ax.set(ylabel="Running enrichment score", title=term)
+    peak = int(np.argmax(np.abs(values)))
+    accent = theme["up_color"] if values[peak] >= 0 else theme["down_color"]
+    ax.axhline(0, color="#8A939C", lw=0.9, ls=(0, (4, 3)))
+    ax.plot(ranks, values, color=accent, lw=1.7, solid_capstyle="round")
+    ax.scatter([ranks[peak]], [values[peak]], s=22, color=accent, edgecolors="white", linewidths=0.6, zorder=4)
+    ax.set(ylabel="Running enrichment score", title=str(term))
     ax.tick_params(axis="x", which="both", bottom=False, labelbottom=False)
     ax.spines[["top", "right"]].set_visible(False)
-    ax.margins(y=0.13)
-    strip.vlines(hits, 0.27, 0.98, color="#344252", lw=0.65, alpha=0.78)
+    ax.margins(y=0.16)
+    table = adata.uns["mRNA"][key].get("table")
+    if isinstance(table, pd.DataFrame) and {"Term", "NES"}.issubset(table.columns):
+        matched = table.loc[table["Term"].astype(str).eq(str(term))]
+        if not matched.empty:
+            row = matched.iloc[0]
+            summary = [f"NES = {pd.to_numeric(row['NES'], errors='coerce'):.2f}"]
+            if "NOM p-val" in matched.columns:
+                summary.append(f"p = {pd.to_numeric(row['NOM p-val'], errors='coerce'):.2g}")
+            if "FDR q-val" in matched.columns:
+                summary.append(f"FDR = {pd.to_numeric(row['FDR q-val'], errors='coerce'):.2g}")
+            ax.text(
+                0.018,
+                0.95,
+                "\n".join(summary),
+                transform=ax.transAxes,
+                ha="left",
+                va="top",
+                fontsize=max(8.0, theme["tick_size"]),
+                color=theme["text_color"],
+                linespacing=1.35,
+                bbox={
+                    "boxstyle": "round,pad=0.32",
+                    "facecolor": "white",
+                    "edgecolor": theme["grid_color"],
+                    "linewidth": 0.7,
+                    "alpha": 0.92,
+                },
+                zorder=6,
+            )
+    strip.vlines(hits, 0.27, 0.98, color=theme["text_color"], lw=0.7, alpha=0.8)
     strip.imshow(
         np.linspace(0, 1, 256)[None, :],
         extent=(0.5, len(values) + 0.5, 0, 0.25),
         aspect="auto",
-        cmap="RdBu",
+        cmap=diverging_cmap(),
         interpolation="bilinear",
     )
     strip.set(xlim=(0.5, len(values) + 0.5), ylim=(0, 1), yticks=[], xlabel="Gene rank")
-    strip.spines[:].set_color("#B0BAC4")
+    strip.spines[:].set_color(theme["axis_color"])
+    strip.tick_params(axis="x", labelsize=theme["tick_size"], colors=theme["muted_color"])
+    strip.xaxis.label.set_color(theme["text_color"])
+    strip.xaxis.label.set_size(theme["label_size"])
     ticker = dependency("matplotlib.ticker", "plot")
     strip.xaxis.set_major_locator(ticker.MaxNLocator(integer=True, min_n_ticks=1))
+    return ax
+
+
+def gsea_ridge(source, *, key="gsea", terms=None, top_n=12, wrap_width=35, ax=None):
+    """Ridge density plot of running enrichment scores for top GSEA terms.
+
+    ``source`` is an AnnData with recorded GSEA profiles or a profiles mapping
+    as stored in ``uns['mRNA'][key]['profiles']``. Terms are chosen by
+    ``terms`` (kept in the supplied order) or by smallest FDR, breaking ties by
+    absolute NES. Each ridge is the Gaussian kernel density of that term's
+    running enrichment score trajectory, coloured by the sign of its NES when
+    the result table is available.
+    """
+    if top_n < 1 or (wrap_width is not None and wrap_width < 1):
+        raise ValueError("Use top_n >= 1 and wrap_width >= 1 or None.")
+    from scipy.stats import gaussian_kde
+
+    table = None
+    if isinstance(source, pd.DataFrame):
+        table = source
+    elif hasattr(source, "uns") and "profiles" in source.uns.get("mRNA", {}).get(key, {}):
+        profiles = source.uns["mRNA"][key]["profiles"]
+        recorded = source.uns["mRNA"][key].get("table")
+        table = recorded if isinstance(recorded, pd.DataFrame) else None
+    else:
+        profiles = source
+    if not profiles:
+        raise ValueError("No enrichment profiles are available to plot.")
+    by_term = {str(profile["term"]): profile for profile in profiles.values()}
+    nes_by_term = {}
+    if table is not None and {"Term", "NES"}.issubset(table.columns):
+        for term, nes in zip(table["Term"].astype(str), pd.to_numeric(table["NES"], errors="coerce"), strict=True):
+            nes_by_term[term] = float(nes)
+    if terms is not None:
+        selected = [str(term) for term in terms]
+        missing = [term for term in selected if term not in by_term]
+        if missing:
+            raise KeyError(f"No enrichment profile for {missing!r}.")
+    else:
+        candidates = [term for term in by_term if term in nes_by_term]
+        if table is not None and candidates:
+            fdr = pd.to_numeric(table.set_index(table["Term"].astype(str))["FDR q-val"], errors="coerce")
+            ordered = sorted(
+                candidates,
+                key=lambda term: (
+                    fdr.get(term, np.inf) if np.isfinite(fdr.get(term, np.inf)) else np.inf,
+                    -abs(nes_by_term[term]),
+                ),
+            )
+            selected = ordered[:top_n]
+        else:
+            selected = list(by_term)[:top_n]
+    if not selected:
+        raise ValueError("No GSEA terms are available to plot.")
+    selected = sorted(selected, key=lambda term: nes_by_term.get(term, 0.0))
+    arrays = {term: np.asarray(by_term[term]["running_score"], dtype=float) for term in selected}
+    low = min(float(values.min()) for values in arrays.values())
+    high = max(float(values.max()) for values in arrays.values())
+    span = (high - low) if high > low else max(abs(high), 1.0)
+    grid = np.linspace(low - 0.05 * span, high + 0.05 * span, 220)
+    theme = get_theme()
+    ax = _axes(ax, figsize=(7.6, max(2.8, 1.15 + 0.44 * len(selected))))
+    ax.axvline(0, color="#8A939C", lw=0.85, ls=(0, (4, 3)), zorder=0)
+    positive_used = negative_used = False
+    max_height = 0.0
+    for position, term in enumerate(selected):
+        values = arrays[term]
+        if np.ptp(values) > 0:
+            density = gaussian_kde(values)(grid)
+            density = density / density.max()
+            max_height = max(max_height, 0.92)
+        else:
+            density = np.zeros_like(grid)
+            density[np.argmin(np.abs(grid - values[0]))] = 1.0
+            density = np.convolve(density, np.ones(15) / 15, mode="same")
+        scaled = 0.9 * density
+        color = theme["up_color"] if nes_by_term.get(term, 0.0) >= 0 else theme["down_color"]
+        positive_used |= color == theme["up_color"]
+        negative_used |= color == theme["down_color"]
+        ax.fill_between(grid, position, position + scaled, color=color, alpha=0.55, linewidth=0, zorder=2)
+        ax.plot(grid, position + scaled, color=color, lw=0.9, zorder=3)
+        ax.axhline(position, color=theme["axis_color"], lw=0.55, zorder=1)
+    labels = _gsea_labels(pd.Series(selected), wrap_width)
+    ax.set_yticks(np.arange(len(selected)), labels)
+    ax.set_ylim(-0.45, len(selected) - 1 + max(max_height, 0.9) + 0.28)
+    ax.set_xlabel("Running enrichment score")
+    ax.tick_params(axis="y", length=0, pad=6)
+    if positive_used or negative_used:
+        patches = dependency("matplotlib.patches", "plot")
+        handles = []
+        if positive_used:
+            handles.append(patches.Patch(facecolor=theme["up_color"], alpha=0.6, edgecolor="none", label="Positive NES"))
+        if negative_used:
+            handles.append(patches.Patch(facecolor=theme["down_color"], alpha=0.6, edgecolor="none", label="Negative NES"))
+        ax.legend(handles=handles, frameon=False, loc="lower right", fontsize=theme["tick_size"])
+    apply_axes_style(ax, grid=False, despine=False)
+    ax.spines[["top", "right", "left"]].set_visible(False)
+    ax.spines["bottom"].set_color(theme["axis_color"])
+    return ax
+
+
+def activity_heatmap(
+    adata, *, key, groupby=None, order=None, standardize=True, annotate=None, ax=None
+):
+    """Heat map of sample-level activity or gene-set scores stored in obsm.
+
+    Rows are individual samples, or group means when ``groupby`` is given
+    (ordered by ``order`` when supplied). Values are column-standardized to
+    z-scores by default. Cell values are printed when the grid has at most 260
+    cells, or whenever ``annotate=True``.
+    """
+    require_adata(adata)
+    if key not in adata.obsm:
+        raise KeyError(f"Score matrix {key!r} is not present in obsm.")
+    scores = adata.obsm[key]
+    if not isinstance(scores, pd.DataFrame):
+        scores = pd.DataFrame(np.asarray(scores), index=adata.obs_names)
+        scores.columns = [f"feature_{i}" for i in range(scores.shape[1])]
+    scores = scores.copy()
+    scores.columns = [str(column) for column in scores.columns]
+    if groupby is not None:
+        if groupby not in adata.obs:
+            raise KeyError(f"Grouping column {groupby!r} is not present in obs.")
+        levels = resolve_levels(adata.obs[groupby].to_numpy(), order)
+        rows = scores.groupby(adata.obs[groupby].to_numpy()).mean().loc[levels]
+    else:
+        rows = scores
+    values = rows.to_numpy(dtype=float)
+    if standardize:
+        mean = values.mean(axis=0, keepdims=True)
+        std = values.std(axis=0, keepdims=True)
+        values = (values - mean) / np.where(std > 0, std, 1.0)
+    theme = get_theme()
+    n_rows, n_cols = values.shape
+    ax = _axes(ax, figsize=(max(3.8, 0.44 * n_cols + 2.2), max(2.8, 0.36 * n_rows + 1.6)))
+    finite = values[np.isfinite(values)]
+    limit = max(2.0, float(np.max(np.abs(finite)))) if finite.size else 2.0
+    image = ax.imshow(
+        values,
+        aspect="auto",
+        cmap=diverging_cmap(),
+        vmin=-limit,
+        vmax=limit,
+        interpolation="nearest",
+    )
+    wrapped = _gsea_labels(pd.Series(rows.columns), wrap_width=18)
+    ax.set_xticks(np.arange(n_cols), wrapped, rotation=45, ha="right")
+    ax.set_yticks(np.arange(n_rows), [str(label) for label in rows.index])
+    apply_axes_style(ax, despine=False)
+    for spine in ax.spines.values():
+        spine.set_visible(False)
+    ax.tick_params(length=0, labelsize=theme["tick_size"])
+    ax.set_xticks(np.arange(-0.5, n_cols, 1), minor=True)
+    ax.set_yticks(np.arange(-0.5, n_rows, 1), minor=True)
+    ax.grid(which="minor", color="white", linewidth=0.5, alpha=0.7)
+    ax.tick_params(which="minor", length=0)
+    show_values = (n_rows * n_cols <= 260) if annotate is None else bool(annotate)
+    if show_values:
+        for row_index in range(n_rows):
+            for column_index in range(n_cols):
+                value = values[row_index, column_index]
+                if not np.isfinite(value):
+                    continue
+                ax.text(
+                    column_index,
+                    row_index,
+                    f"{value:.1f}",
+                    ha="center",
+                    va="center",
+                    fontsize=7.0,
+                    color="white" if abs(value) > 0.62 * limit else theme["text_color"],
+                )
+    colorbar = ax.figure.colorbar(
+        image, ax=ax, label="z-score" if standardize else "Score", shrink=0.9, pad=0.03
+    )
+    _style_colorbar(colorbar)
     return ax
