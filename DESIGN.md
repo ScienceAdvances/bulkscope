@@ -42,7 +42,7 @@ Views and backed objects must be explicitly materialized.
 CPM uses all input features, or explicitly supplied original library sizes.
 No annotation join is required and unmapped genes cannot change the denominator.
 TPM/FPKM require aligned positive lengths and an explicit length definition.
-Archived lengths are not claimed to be current effective-length annotations.
+The derivation of bundled gene lengths is undocumented.
 Fractional quantifier estimates remain `estimated_counts`; native TPM and
 sample-specific effective length are preserved. Quantification-aware offsets/
 uncertainty inference is not simulated by rounding fractional counts.
@@ -57,8 +57,8 @@ Contrast-level ORA/GSEA instead use the fitted DE results and gene rankings.
 TMM relative normalized counts divide by effective library sizes centered on
 their geometric mean. PyDESeq2 relative normalized counts use its size factors.
 DE always uses raw counts with backend normalization, rather than a derived
-CPM/TPM/normalized matrix. Count limma uses edgePython filtering/TMM with
-original library denominators and pylimma voom weights. Processed microarrays
+CPM/TPM/normalized matrix. Count limma uses R edgeR filtering/TMM with
+original library denominators and R limma voom weights. Processed microarrays
 use log-expression directly. Exploratory batch correction protects an explicit
 biological design and is tagged to reject its direct use for DE.
 
@@ -85,8 +85,9 @@ Transcript aggregation is a separately requested operation with an exhaustive
 unambiguous mapping. Human/mouse atopos snapshots remain explicitly historical;
 current references and other organisms can be supplied as tables.
 
-Functional analysis takes local GMT/dictionaries plus an explicit resource
-version and records a content hash. ORA uses the tested-gene background and
+Functional analysis accepts named Enrichr libraries via GSEApy and records the
+library, organism, and a content hash. Local GMT files and dictionaries require
+an explicit resource version and also record a content hash. ORA uses the tested-gene background and
 separate directional gene selections. Preranked GSEA uses all finite fitted-gene
 statistics, including nonsignificant genes. It records mapping losses, duplicate
 rank handling, tied ranks, seed, backend options, leading edges and plot profiles.
@@ -110,16 +111,16 @@ Native backend features are not assumed to be exposed automatically by mRNA.
 ## Software compatibility
 
 Python >=3.12 with current AnnData/NumPy/pandas/SciPy APIs. Optional engines use
-public interfaces and lazy imports. The limma adapter selects john-mulvey/pylimma
-and explicitly rejects the colliding python-limma distribution. Backend versions
-are recorded; exact locally tested versions are exported separately. CI tests
-both core-only and complete installations across Python 3.12-3.14 and builds
-the source/wheel distributions. R fixtures require no R installation at runtime.
+public interfaces and lazy imports. The limma adapter embeds R with rpy2 and
+records the installed limma and edgeR versions. CI tests core-only and complete
+installations across Python 3.12-3.14 and builds the source/wheel distributions.
+Complete installations include R for the limma integration tests.
 
 Upstream references:
 
 - https://pydeseq2.readthedocs.io/en/stable/
-- https://pylimma.readthedocs.io/en/latest/
+- https://bioconductor.org/packages/limma
+- https://bioconductor.org/packages/edgeR
 - https://github.com/pachterlab/edgepython
 - https://gseapy.readthedocs.io/en/latest/run.html
 - https://decoupler.readthedocs.io/en/stable/notebooks/bulk/rna.html

@@ -64,7 +64,7 @@ def read_featurecounts(path, metadata=None):
     annotation_columns = ["Chr", "Start", "End", "Strand", "Length"]
     if not set(annotation_columns).issubset(table.columns):
         raise ValueError("Expected featureCounts annotation columns.")
-    annot = table[annotation_columns].rename(columns={"Length": "length"})
+    annot = table[annotation_columns]
     adata = from_frames(
         table.drop(columns=annotation_columns).T, metadata, annot, input_type="counts"
     )

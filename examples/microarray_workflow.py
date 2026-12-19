@@ -1,4 +1,4 @@
-"""Processed microarray expression through native pylimma and GSEA."""
+"""Processed microarray expression through R limma via rpy2 and GSEA."""
 
 import mRNA as mr
 

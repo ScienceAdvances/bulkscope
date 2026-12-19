@@ -7,7 +7,7 @@ import mRNA as mr
 
 @pytest.mark.integration
 @pytest.mark.parametrize(
-    "method,package", [("deseq2", "pydeseq2"), ("edgepython", "edgepython"), ("limma", "pylimma")]
+    "method,package", [("deseq2", "pydeseq2"), ("edgepython", "edgepython"), ("limma", "rpy2")]
 )
 def test_real_count_backends_direction_reuse_and_h5ad(method, package, tmp_path):
     pytest.importorskip(package)
@@ -33,12 +33,20 @@ def test_real_count_backends_direction_reuse_and_h5ad(method, package, tmp_path)
     mr.tl.compare_results(a, keys=["forward", "reverse"])
     loaded = mr.io.read_h5ad(mr.io.write(a, tmp_path / f"{method}.h5ad"))
     assert len(mr.get.result(loaded, "forward")) == a.n_vars
+    if method == "limma":
+        entry = loaded.uns["mRNA"]["forward"]
+        assert entry["backend"] == "rpy2"
+        assert set(entry["parameters"]["r_packages"]) == {"limma", "edgeR"}
+        assert {"logFC", "P.Value", "adj.P.Val"}.issubset(first.columns)
 
 
 @pytest.mark.integration
-def test_limma_matches_independent_model_and_paired_design():
-    pytest.importorskip("pylimma")
+@pytest.mark.parametrize("single_gene", [False, True])
+def test_limma_matches_independent_model_and_paired_design(single_gene):
+    pytest.importorskip("rpy2")
     a = mr.datasets.toy_microarray()
+    if single_gene:
+        a = a[:, :1].copy()
     a.obs["donor"] = [f"d{i}" for i in range(6)] * 2
     model = mr.tl.fit(
         a, design="~donor+condition", method="limma", input_type="log_expression", layer=None
@@ -51,7 +59,7 @@ def test_limma_matches_independent_model_and_paired_design():
 
 @pytest.mark.integration
 def test_explicit_vector_interaction_and_replicate_validation():
-    pytest.importorskip("pylimma")
+    pytest.importorskip("rpy2")
     a = mr.datasets.toy_microarray()
     model = mr.tl.fit(
         a, design="~batch*condition", method="limma", input_type="log_expression", layer=None

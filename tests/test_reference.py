@@ -1,4 +1,4 @@
-"""Independent R reference fixtures; R is not required to run these tests."""
+"""Compare backends with independent R reference fixtures."""
 
 from pathlib import Path
 
@@ -20,8 +20,7 @@ FIXTURES = Path(__file__).parent / "fixtures"
     ],
 )
 def test_limma_against_r_reference(kind, input_type, layer):
-    pytest.importorskip("pylimma")
-    pytest.importorskip("edgepython")
+    pytest.importorskip("rpy2")
     expr = pd.read_csv(
         FIXTURES / ("microarray.csv" if kind == "microarray" else "counts.csv"), index_col=0
     )

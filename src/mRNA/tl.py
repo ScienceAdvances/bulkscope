@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
+from . import _limma
 from ._core import dense, dependency, matrix, record, require_adata, working
 from ._design import build_design, contrast_vector
 from ._enrichment import activity as activity
@@ -92,7 +93,7 @@ def fit(
     """Fit sample-level models with an explicit representation and full-rank design.
 
     Use layer=None and input_type='log_expression' for processed microarrays.
-    Counts-based limma uses edgePython TMM followed by pylimma voom. Biological
+    Counts-based limma uses R edgeR TMM followed by R limma voom. Biological
     replicates, pairing, and confounders remain properties of the study design.
     """
     require_adata(adata)
@@ -173,46 +174,23 @@ def fit(
             test=test,
         )
     else:
-        # Avoid accepting another project that uses the same import namespace.
-        from importlib.metadata import PackageNotFoundError, version
-
-        try:
-            version("python-limma")
-        except PackageNotFoundError:
-            pass
-        else:
-            raise ImportError("Remove python-limma; mRNA uses the distinct pylimma distribution.")
-        limma = dependency("pylimma", "limma")
-        if input_type == "counts":
-            _, y, keep = _tmm(
-                m,
-                design_matrix.to_numpy(),
-                filter_expression=filter_expression,
-                min_total_count=min_total_count,
-                options=norm_opts,
+        is_counts = input_type == "counts"
+        if not is_counts and (norm_opts or voom_options):
+            raise ValueError(
+                "Processed microarray expression has no count-normalization or voom options."
             )
-            effective = (y["samples"]["lib.size"] * y["samples"]["norm.factors"]).to_numpy()
-            voom_opts = dict(voom_options or {})
-            expr = limma.voom(
-                y["counts"], design=design_matrix.to_numpy(), lib_size=effective, **voom_opts
-            )
-            payload = limma.lm_fit(
-                expr["E"], design=design_matrix.to_numpy(), weights=expr["weights"], **opts
-            )
-            params.update(
-                normalization=f"{norm_opts.get('method', 'TMM')}_voom",
-                effective_library_sizes=effective,
-                norm_factors=y["samples"]["norm.factors"].to_numpy(),
-                voom_options=voom_opts,
-            )
-        else:
-            if norm_opts or voom_options:
-                raise ValueError(
-                    "Processed microarray expression has no count-normalization or voom options."
-                )
-            keep = np.ones(adata.n_vars, dtype=bool)
-            payload = limma.lm_fit(m.T, design=design_matrix.to_numpy(), **opts)
-            params["normalization"] = "processed_log_expression"
+        payload, keep, limma_params = _limma.fit(
+            m,
+            design_matrix,
+            adata.var_names,
+            counts=is_counts,
+            filter_expression=filter_expression,
+            min_total_count=min_total_count,
+            normalization_options=norm_opts,
+            voom_options=dict(voom_options or {}),
+            backend_options=opts,
+        )
+        params.update(limma_params)
     gene_names = adata.var_names[keep].copy()
     params["fitted_genes"] = list(gene_names)
     model = FittedModel(
@@ -222,7 +200,7 @@ def fit(
         adata,
         f"fit_{method}",
         params,
-        backend={"deseq2": "pydeseq2", "edgepython": "edgepython", "limma": "pylimma"}[method],
+        backend={"deseq2": "pydeseq2", "edgepython": "edgepython", "limma": "rpy2"}[method],
     )
     return model
 
@@ -330,16 +308,7 @@ def contrast(
     else:
         if shrink_coefficient is not None:
             raise ValueError("shrink_coefficient is only available for PyDESeq2.")
-        limma = dependency("pylimma", "limma")
-        fitted = limma.contrasts_fit(model.payload, contrasts=vector[:, None])
-        native = limma.e_bayes(fitted, **opts)
-        table = limma.top_table(
-            native,
-            coef=0,
-            number=len(model.gene_names),
-            sort_by="none",
-            genelist=pd.DataFrame({"gene": model.gene_names}),
-        ).copy()
+        native, table = _limma.contrast(model.payload, vector, model.gene_names, opts)
         table["log2_fold_change"] = table["log_fc"]
         table["statistic"] = table["t"]
         table["mean_expression"] = table["ave_expr"]
@@ -373,7 +342,7 @@ def contrast(
         "statistic_type": statistic_type,
         "mean_expression_type": mean_type,
     }
-    backend = {"deseq2": "pydeseq2", "edgepython": "edgepython", "limma": "pylimma"}[model.method]
+    backend = {"deseq2": "pydeseq2", "edgepython": "edgepython", "limma": "rpy2"}[model.method]
     model.native_results[key_added] = native
     record(model.source, key_added, params, backend=backend, table=table)
     return table
@@ -415,6 +384,139 @@ def label_significance(table, *, alpha=0.05, lfc_threshold=0):
     out.loc[sig & out.log2_fold_change.gt(lfc_threshold), "change"] = "Up"
     out.loc[sig & out.log2_fold_change.lt(-lfc_threshold), "change"] = "Down"
     return out
+
+
+def cluster_genes(
+    adata,
+    *,
+    layer,
+    genes=None,
+    groupby=None,
+    order=None,
+    n_clusters=4,
+    method="ward",
+    zscore=True,
+    seed=0,
+    m=None,
+    key_added="gene_clusters",
+):
+    """Cluster gene profiles with Ward, R k-means, or Bioconductor Mfuzz.
+
+    seed controls the R methods. For Mfuzz, m=None estimates the fuzzifier and
+    each gene's cluster is the one with highest membership. The full membership
+    matrix is saved alongside the profiles.
+
+    Profiles use sample order by default. With groupby, average replicates within
+    each group and use ordered categorical levels or first appearance. Supply
+    order to set the complete sample or group order explicitly.
+    """
+    if method not in {"ward", "kmeans", "mfuzz"}:
+        raise ValueError("method must be 'ward', 'kmeans', or 'mfuzz'.")
+    if not isinstance(seed, (int, np.integer)) or not 0 <= seed < 2**31:
+        raise ValueError("seed must be an integer from 0 to 2**31 - 1.")
+    if m is not None:
+        if method != "mfuzz":
+            raise ValueError("m is only used by method='mfuzz'.")
+        m = float(m)
+        if not np.isfinite(m) or m <= 1:
+            raise ValueError("The Mfuzz fuzzifier m must be finite and greater than 1.")
+
+    source = matrix(adata, layer)
+    selected = adata.var_names if genes is None else pd.Index(genes)
+    if selected.empty or not selected.is_unique:
+        raise ValueError("Select a nonempty list of unique gene IDs.")
+    indices = adata.var_names.get_indexer(selected)
+    if (indices < 0).any():
+        raise KeyError(f"Unknown gene IDs: {selected[indices < 0].tolist()}")
+    if not isinstance(n_clusters, (int, np.integer)) or not 1 <= n_clusters <= len(selected):
+        raise ValueError(
+            "n_clusters must be an integer between 1 and the number of selected genes."
+        )
+
+    expression = pd.DataFrame(
+        dense(source[:, indices]).astype(float), index=adata.obs_names, columns=selected
+    )
+    if groupby is not None:
+        groups = adata.obs[groupby]
+        if groups.isna().any():
+            raise ValueError("Clustering groups must be defined for every sample.")
+        expression = expression.groupby(groups, observed=True, sort=False).mean()
+        if isinstance(groups.dtype, pd.CategoricalDtype) and groups.cat.ordered:
+            expression = expression.reindex(groups.cat.categories.intersection(expression.index))
+
+    if order is not None:
+        requested = pd.Index(order)
+        if (
+            not requested.is_unique
+            or len(requested) != len(expression)
+            or (expression.index.get_indexer(requested) < 0).any()
+        ):
+            raise ValueError("order must contain every observed sample or group exactly once.")
+        expression = expression.reindex(requested)
+    if len(expression) < 2:
+        raise ValueError("Gene clustering needs at least two samples or groups.")
+
+    values = expression.to_numpy().T
+    if zscore:
+        centered = values - values[:, :1]
+        centered -= centered.mean(axis=1, keepdims=True)
+        std = centered.std(axis=1, keepdims=True)
+        values = centered / np.where(std > 0, std, 1)
+    if n_clusters > 1 and len(np.unique(values, axis=0)) < n_clusters:
+        raise ValueError("n_clusters exceeds the number of distinct gene profiles.")
+    membership = None
+    if method == "ward":
+        from scipy.cluster.hierarchy import cut_tree, leaves_list, linkage
+
+        row_order = np.arange(len(values))
+        clusters = np.zeros(len(values), dtype=int)
+        if len(values) > 1:
+            tree = linkage(values, method="ward")
+            row_order = leaves_list(tree)
+            clusters = cut_tree(tree, n_clusters=n_clusters).ravel()[row_order]
+        clusters = pd.factorize(clusters)[0] + 1
+        backend, method_params = "scipy", {"linkage": "ward"}
+    else:
+        from . import _cluster
+
+        labels, membership, method_params = _cluster.fit(
+            values,
+            method=method,
+            n_clusters=int(n_clusters),
+            seed=int(seed),
+            m=m,
+        )
+        row_order = np.argsort(labels, kind="stable")
+        clusters = labels[row_order]
+        backend = "rpy2"
+    table = pd.DataFrame({"gene": selected[row_order], "cluster": clusters})
+    if membership is not None:
+        membership = pd.DataFrame(
+            membership[row_order],
+            index=pd.Index(table.gene, name="gene"),
+            columns=[f"C{i}" for i in range(1, n_clusters + 1)],
+        )
+        table["membership"] = membership.to_numpy()[np.arange(len(table)), clusters - 1]
+    record(
+        adata,
+        key_added,
+        {
+            "layer": layer,
+            "groupby": groupby,
+            "profile_labels": expression.index.astype(str).tolist(),
+            "n_clusters": n_clusters,
+            "zscore": zscore,
+            "method": method,
+            **method_params,
+        },
+        backend=backend,
+        table=table,
+    )
+    entry = adata.uns["mRNA"][key_added]
+    entry["profiles"] = values[row_order]
+    if membership is not None:
+        entry["membership"] = membership
+    return table
 
 
 def pca(adata, *, layer, input_type, n_components=10, key_added="X_pca", copy=False):

@@ -9,7 +9,8 @@ The distribution name is `mRNA`; the standard Python import is `import mRNA as m
 
 Python **3.12 or newer**. Python 3.12, 3.13, and 3.14 are covered by CI. This is
 an initial local release; install from this checkout rather than assuming a PyPI
-release exists:
+release exists. For the complete installation, set up R first so rpy2 can
+find it during installation.
 
 ```sh
 uv venv --python 3.14
@@ -17,10 +18,20 @@ uv pip install -e '.[all,dev]'
 ```
 
 Core dependencies include AnnData, NumPy, pandas, SciPy, and Formulaic. Optional
-extras: `deseq2`, `edge`, `limma`, `enrichment`, `activity`, `plot`, and `dev`.
-The tested contemporary baseline is PyDESeq2 0.5.4, pylimma 0.2.0, edgePython
-0.2.6, GSEApy 1.3.1, and decoupler 2.2.0. See `requirements-tested.txt` for exact
-versions used during local verification.
+extras: `deseq2`, `edge`, `limma`, `cluster`, `enrichment`, `activity`, `plot`, `complex_heatmap`, and `dev`.
+See `requirements-tested.txt` for the Python dependency versions used during local verification.
+
+Install the `limma` extra with `uv pip install -e '.[limma]'` or through `all`.
+In the R installation used by rpy2, install the Bioconductor packages.
+
+```r
+if (!requireNamespace("BiocManager", quietly = TRUE)) install.packages("BiocManager")
+BiocManager::install(c("limma", "edgeR"))
+```
+
+Processed microarrays use only the R package `limma`. Counts also use R `edgeR`
+for filtering and TMM. To select the system R, set
+`R_HOME="$(/usr/bin/R RHOME)"` before starting Python or an IPython kernel.
 
 For manual PyPI releases with uv and Hatchling, see [PUBLISHING.md](PUBLISHING.md)
 and `scripts/release.py`.
@@ -55,7 +66,7 @@ import mRNA as mr
 adata = mr.datasets.toy_counts()
 mr.pp.qc(adata)
 # Synthetic lengths are for this toy example; real data can supply quantified TPM.
-mr.pp.tpm(adata, lengths="length", length_definition="synthetic example lengths")
+mr.pp.tpm(adata, length_definition="synthetic example lengths")
 mr.pp.log_transform(adata, layer="tpm", input_type="tpm", key_added="logtpm", base=2, pseudocount=1)
 mr.tl.pca(adata, layer="logtpm", input_type="logtpm", n_components=5)
 mr.tl.sample_correlation(adata, layer="logtpm", input_type="logtpm")
@@ -80,8 +91,7 @@ mr.io.write(adata, "results/bulk.h5ad")
 ```
 
 Swap `method='edgepython'` for TMM/QL GLM inference, or `method='limma'` for
-TMM/voom followed by moderated t-tests. Counts-based limma requires the `edge`
-extra as well as `limma`; `all` includes both. DESeq2 uses its own size factors.
+TMM/voom followed by moderated t-tests in R. DESeq2 uses its own size factors.
 Generic conversion of TPM/CPM into raw counts is not supported.
 
 If TPM is already available as a DataFrame with samples in rows and genes in
@@ -141,9 +151,10 @@ filtering may yield a missing adjusted p-value, which is preserved.
   Signed sqrt(F/LR) is used for rankings; native F/LR is retained.
   TREAT does not report an F/LR statistic; its canonical statistic stays missing.
   Choose an explicit alternative ranking column for TREAT results.
-- pylimma: contrasts followed by empirical Bayes moderation. mRNA uses
-  **john-mulvey/pylimma**, not the different `python-limma` distribution that
-  exports the same import namespace. Do not install both in one environment.
+- R limma via rpy2: `lmFit`, `contrasts.fit`, `eBayes`, and `topTable`. Pass
+  `backend_options` to `lmFit` during fitting and to `eBayes` during contrast
+  testing. For counts, `normalization_options` configures edgeR normalization and
+  `voom_options` configures `voom`. The result records the R package versions.
 
 `lfc_threshold` controls result labeling, not the statistical null hypothesis.
 No automated majority-vote combination of backend p-values is provided.
@@ -154,21 +165,168 @@ No automated majority-vote combination of backend p-values is provided.
 duplicating the expression matrix. `annotation.annotate` adds `var` columns
 and leaves stable gene IDs untouched. A custom table supports Ensembl, Entrez,
 symbol, alias, or other identifiers through explicit column selection.
-`annotation.reference('human', release='legacy')` and its mouse equivalent
-expose archived atopos tables with their historical release labels. They are
-not advertised as latest annotations; their gene-length derivation is unknown.
+`annotation.reference("human")` loads the bundled GRCh38 v50 table and
+`annotation.reference("mouse")` loads the bundled GRCm39 v39 table. Use
+`release="v50"` or `release="v39"` to require a specific bundled release.
+The derivation of the bundled gene lengths is undocumented.
 TPM/FPKM always require an explicit length definition. CPM requires no mapping.
 
-Enrichment uses local GMT files or dictionaries with a required resource version
-and content hash. ORA uses the tested-gene background and supports separate up/
+```python
+import pandas as pd
+import mRNA as mr
+
+mr.annotation.annotate(adata, species="human")
+
+gene_info = pd.read_csv("my_gene_info.csv.gz")
+mr.annotation.annotate(adata, gene_info=gene_info, key_added="custom_symbol")
+```
+
+The custom DataFrame can use `ensembl` and `symbol` or the matching CSV headers
+`Ensembl` and `Symbol`. Pass `from_id` and `to_id` for other column names.
+When the selected reference supplies gene lengths, `annotate` writes them to
+`adata.var["Length"]`, replacing any previous column of that name. Genes with
+missing or conflicting lengths receive `NaN`. TPM, FPKM, and RPKM read
+`adata.var["Length"]` by default and require a finite positive length for every
+gene. The original lowercase column is supported when reading older objects.
+
+Pass an Enrichr library name as `gene_sets` to `tl.ora`, `tl.gsea`, or
+`tl.score_gene_sets`. GSEApy retrieves the library, and the analysis runs locally.
+The default `organism` is `"Human"`. Select the appropriate catalog and library
+for your data. Use `gseapy.get_library_name(organism="Human")` to list names.
+
+```python
+mr.tl.ora(adata, gene_sets="GO_Biological_Process_2023", gene_id_col="symbol")
+mr.tl.gsea(adata, gene_sets="KEGG_2021_Human", gene_id_col="symbol")
+```
+
+The online library name, organism, and gene-set content hash are recorded.
+For an online library, an omitted `resource_version` is labeled
+`Enrichr:<organism>:<library>`, which identifies the source but does not pin its
+contents. Local GMT files and custom `{term: [gene_ids]}` dictionaries are
+also supported and require an explicit `resource_version`.
+
+ORA uses the tested-gene background and supports separate up/
 down sets. GSEA uses the full finite fitted-gene ranking. `gene_id_col='symbol'`
 can select mapped annotation; mapping loss is recorded and duplicate ranks
 require an explicit policy. Do not provide a significance-filtered ranking.
+
+```python
+ax = mr.pl.gsea_bubbleplot(adata, key="gsea", top_n=15, wrap_width=32)
+ax = mr.pl.gsea(adata, key="gsea", term="HALLMARK_INTERFERON_GAMMA_RESPONSE")
+```
+
+The GSEA bubble plot shows NES by pathway. Color maps to the nominal p-value
+and bubble area grows with the number of leading-edge genes. It shows the
+lowest p-values first, with larger absolute NES first when p-values tie.
+Set `wrap_width=None` to keep labels on a single line.
+
+The classic single-term plot shows the running enrichment score above the gene
+set hits and the rank color strip. Its layout follows the first
+[GseaVis example](https://github.com/junjunlab/GseaVis#examples).
 
 `tl.score_gene_sets` stores ssGSEA/GSVA scores in `obsm`. `tl.activity` uses
 decoupler 2.x and an explicit TF/pathway network. These are sample-level scores,
 not integer count matrices. `pp.remove_batch_effect` produces an explicitly
 exploratory layer; differential expression should model batch covariates.
+
+## Clustered gene expression
+
+Cluster selected DE genes or variable genes once and use the same result for a
+heatmap and a set of expression profiles. Use a log-expression layer or a
+processed expression matrix. The two plot styles follow
+[ClusterGVis](https://junjunlab.github.io/ClusterGvis-manual/basic-usage.html).
+
+```python
+de = mr.get.result(adata)
+genes = de.loc[de["adj_p_value"] < 0.05].nsmallest(200, "adj_p_value")["gene"].tolist()
+clusters = mr.tl.cluster_genes(
+    adata,
+    genes=genes,
+    layer="logtpm",
+    groupby="time",
+    order=["0 h", "6 h", "12 h", "24 h"],
+    n_clusters=4,
+    method="ward",
+)
+fig = mr.pl.cluster(adata, ncols=2)
+```
+
+With `groupby`, replicate means define the ordered columns. Omit it to use
+individual samples. Each gene is standardized across columns by default before
+clustering. The heatmap groups rows by cluster and shows
+cluster sizes. The line panels use the same cluster colors, with individual
+genes as faint traces and the median as a bold line. The combined plot aligns
+a compact median profile beside each heatmap block. Cluster assignments and
+the plotted profiles are saved in
+`adata.uns["mRNA"]["gene_clusters"]` and survive an h5ad round trip. Ward
+linkage is quadratic in the number of genes, so use a selected gene set for
+large datasets.
+
+Use `method="ward"` for SciPy Ward hierarchical clustering,
+`method="kmeans"` for R's `stats::kmeans` (10 starts), or `method="mfuzz"` for
+Bioconductor Mfuzz. For the R methods, install `mRNA[cluster]` and set `seed`
+for reproducible runs. Mfuzz also needs `BiocManager::install("Mfuzz")` in the
+R used by rpy2. Its fuzzifier `m` is estimated by default. To specify it
+explicitly, pass a finite value greater than 1.
+
+```python
+km = mr.tl.cluster_genes(
+    adata,
+    genes=genes,
+    layer="logtpm",
+    groupby="time",
+    n_clusters=4,
+    method="kmeans",
+    seed=42,
+    key_added="km",
+)
+fuzzy = mr.tl.cluster_genes(
+    adata,
+    genes=genes,
+    layer="logtpm",
+    groupby="time",
+    n_clusters=4,
+    method="mfuzz",
+    seed=42,
+    key_added="mfuzz",
+)
+memberships = adata.uns["mRNA"]["mfuzz"]["membership"]
+fig = mr.pl.cluster(adata, key="mfuzz")
+```
+
+The Mfuzz table contains the highest-membership cluster and that membership
+score for each gene. The full gene-by-cluster matrix includes every estimated
+cluster, including any cluster for which no gene has its highest membership.
+The plots use the highest-membership assignments.
+
+For the ClusterGVis-style heatmap, install `mRNA[complex_heatmap]` and
+draw the saved result with PyComplexHeatmap. It adds a sample color strip,
+Ward trees within the saved clusters, and median panels connected to their
+heatmap blocks. Set `show_trend=False` for the heatmap alone.
+
+```python
+fig = mr.pl.cluster_heatmap(adata)
+fig.savefig("expression_clusters.pdf", bbox_inches="tight")
+```
+
+To try the same input as the ClusterGVis manual, load its public
+[`exps.rda`](https://github.com/junjunlab/ClusterGVis/blob/main/data/exps.rda) in R
+and run `write.csv(exps, "exps.csv")`. The CSV contains 3,767 gene profiles
+across six developmental stages.
+
+```python
+import pandas as pd
+
+expression = pd.read_csv("exps.csv", index_col=0).T
+demo = mr.io.from_frames(
+    expression, pd.DataFrame(index=expression.index), input_type="log_expression"
+)
+mr.tl.cluster_genes(demo, layer=None, n_clusters=8)
+fig = mr.pl.cluster_heatmap(demo)
+```
+
+See the [PyComplexHeatmap documentation](https://dingwb.github.io/PyComplexHeatmap/build/html/notebooks/clustermap.html)
+and the [ClusterGVis trend annotation example](https://junjunlab.github.io/ClusterGvis-manual/basic-usage.html#add-line-trend-anntation).
 
 ## Validation and scope
 

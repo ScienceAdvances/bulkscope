@@ -86,7 +86,11 @@ def cpm(adata, *, layer="counts", library_sizes=None, key_added="cpm", set_X=Fal
 def _lengths(adata, lengths):
     if isinstance(lengths, str):
         if lengths not in adata.var:
-            raise KeyError(f"Length column {lengths!r} is missing from var.")
+            aliases = {"Length": "length", "length": "Length"}
+            alias = aliases.get(lengths)
+            if alias is None or alias not in adata.var:
+                raise KeyError(f"Length column {lengths!r} is missing from var.")
+            lengths = alias
         values = adata.var[lengths].to_numpy(dtype=float)
     elif isinstance(lengths, pd.Series):
         if not lengths.index.is_unique or set(lengths.index) != set(adata.var_names):
@@ -102,7 +106,7 @@ def _lengths(adata, lengths):
 def tpm(
     adata,
     *,
-    lengths="length",
+    lengths="Length",
     length_definition,
     layer="counts",
     key_added="tpm",
@@ -139,7 +143,7 @@ def tpm(
 def fpkm(
     adata,
     *,
-    lengths="length",
+    lengths="Length",
     length_definition,
     layer="counts",
     library_sizes=None,
@@ -184,7 +188,7 @@ def rpkm(
     adata,
     *,
     length_definition,
-    lengths="length",
+    lengths="Length",
     layer="counts",
     library_sizes=None,
     key_added="rpkm",

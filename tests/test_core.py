@@ -11,7 +11,7 @@ def small():
     counts = pd.DataFrame(
         [[10, 20, 0], [30, 10, 10]], index=["s1", "s2"], columns=["g1", "g2", "g3"]
     )
-    var = pd.DataFrame({"length": [1000, 2000, 500]}, index=counts.columns)
+    var = pd.DataFrame({"Length": [1000, 2000, 500]}, index=counts.columns)
     obs = pd.DataFrame({"condition": ["A", "B"]}, index=counts.index)
     return mr.io.from_frames(counts, obs, var, input_type="counts")
 
@@ -58,6 +58,13 @@ def test_sparse_filter_with_zero_detection_threshold(small):
 def test_length_validation(small, lengths):
     with pytest.raises(ValueError, match="length"):
         mr.pp.tpm(small, lengths=lengths, length_definition="fixture")
+
+
+@pytest.mark.parametrize(("column", "lengths"), [("length", "Length"), ("Length", "length")])
+def test_length_column_compatibility(small, column, lengths):
+    small.var = small.var.rename(columns={"Length": column})
+    mr.pp.tpm(small, lengths=lengths, length_definition="fixture")
+    np.testing.assert_allclose(small.layers["tpm"][0], [500000, 500000, 0])
 
 
 def test_metadata_alignment_and_no_mutation():
@@ -113,14 +120,63 @@ def test_annotation_is_lossless(small):
     assert small.shape == (2, 3)
 
 
-def test_version_stripping_both_sides_and_legacy_reference():
+def test_version_stripping_both_sides():
     ref = pd.DataFrame({"ensembl": ["ENSG000001.12"], "symbol": ["A"]})
     result = mr.annotation.map_ids(["ENSG000001.9", "ENSG999999.1"], ref)
     assert result.mapped_id.tolist() == ["A", ""]
     assert result.input_id.tolist() == ["ENSG000001.9", "ENSG999999.1"]
-    ref = mr.annotation.reference("human", release="legacy")
-    assert len(ref) > 10000
+
+
+@pytest.mark.parametrize(
+    ("species", "release", "ensembl", "symbol", "length"),
+    [
+        ("human", "v50", "ENSG00000000003", "TSPAN6", 6175),
+        ("mouse", "v39", "ENSMUSG00000000001", "Gnai3", 3415),
+    ],
+)
+def test_bundled_reference(small, species, release, ensembl, symbol, length):
+    ref = mr.annotation.reference(species, release=release)
+    assert ref.attrs["provenance"]["release"] == release
     assert ref.attrs["provenance"]["length_definition"] == "undocumented"
+    assert "Length" in ref and "length" not in ref
+    small.var_names = [f"{ensembl}.99", "g2", "g3"]
+    annotated = mr.annotation.annotate(small, species=species, copy=True)
+    assert annotated.var.symbol.tolist() == [symbol, "", ""]
+    np.testing.assert_allclose(annotated.var["Length"], [length, np.nan, np.nan])
+    assert "symbol" not in small.var
+    assert small.var["Length"].tolist() == [1000, 2000, 500]
+    matched = annotated[:, :1].copy()
+    mr.pp.tpm(matched, length_definition=f"bundled {release}")
+    np.testing.assert_allclose(matched.layers["tpm"], [[1e6], [1e6]])
+
+
+def test_custom_gene_info_accepts_csv_headers(small):
+    ref = pd.DataFrame({"Ensembl": ["ENSG000001.12"], "Symbol": ["Custom"]})
+    small.var_names = ["ENSG000001.9", "g2", "g3"]
+    mr.annotation.annotate(small, gene_info=ref, key_added="custom")
+    assert small.var.custom.tolist() == ["Custom", "", ""]
+    assert small.var["Length"].tolist() == [1000, 2000, 500]
+    assert ref.columns.tolist() == ["Ensembl", "Symbol"]
+    result = mr.annotation.map_ids(["ENSG000001.9"], ref, from_id="Ensembl")
+    assert result.mapped_id.tolist() == ["Custom"]
+    with pytest.raises(ValueError, match="exactly one"):
+        mr.annotation.annotate(small, gene_info=ref, species="human")
+
+
+@pytest.mark.parametrize("length_column", ["Length", "length"])
+def test_custom_gene_lengths_align_and_handle_conflicts(small, length_column):
+    ref = pd.DataFrame(
+        {
+            "Ensembl": ["g2", "ENSG000001.12", "g2", "ENSG000001.13"],
+            "Symbol": ["B", "A", "B", "A"],
+            length_column: ["200", "900", "600", "900.0"],
+        }
+    )
+    small.var_names = ["ENSG000001.9", "g2", "g3"]
+    mr.annotation.annotate(small, gene_info=ref)
+    assert small.var.symbol.tolist() == ["A", "B", ""]
+    assert "length" not in small.var
+    np.testing.assert_allclose(small.var["Length"], [900, np.nan, np.nan])
 
 
 def test_transcript_aggregation(small):
@@ -137,7 +193,7 @@ def test_featurecounts_and_fractional_quantifier(tmp_path):
         "# generated fixture\nGeneid\tChr\tStart\tEnd\tStrand\tLength\ts1\ts2\ng1\t1\t1\t100\t+\t100\t10\t20\n"
     )
     a = mr.io.read_featurecounts(counts_file)
-    assert a.var.length.iloc[0] == 100
+    assert a.var["Length"].iloc[0] == 100
     assert a.obs_names.tolist() == ["s1", "s2"]
     quant = tmp_path / "quant.sf"
     quant.write_text(

@@ -25,7 +25,7 @@ def toy_counts(*, n_samples=12, n_genes=200, seed=0):
     counts = rng.negative_binomial(20, 20 / (20 + mu))
     var = pd.DataFrame(
         {
-            "length": rng.integers(500, 5000, n_genes),
+            "Length": rng.integers(500, 5000, n_genes),
             "truth": ["up"] * n_de + ["down"] * n_de + ["unchanged"] * (n_genes - 2 * n_de),
         },
         index=[f"gene_{i:04d}" for i in range(n_genes)],

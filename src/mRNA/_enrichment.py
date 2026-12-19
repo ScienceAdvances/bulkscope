@@ -3,6 +3,7 @@
 import hashlib
 import json
 from pathlib import Path
+from sys import maxsize
 
 import numpy as np
 import pandas as pd
@@ -11,7 +12,7 @@ from ._core import dense, dependency, matrix, record, require_adata, working
 
 
 def read_gene_sets(gene_sets):
-    """Load a local GMT or explicit dict; online resource lookup is separate."""
+    """Read and normalize a local GMT or a gene-set dictionary."""
     if isinstance(gene_sets, dict):
         out = {}
         for term, genes in gene_sets.items():
@@ -21,9 +22,7 @@ def read_gene_sets(gene_sets):
     else:
         path = Path(gene_sets)
         if not path.is_file():
-            raise ValueError(
-                "Supply a local GMT file or gene-set dictionary; fetch online resources explicitly."
-            )
+            raise ValueError(f"Local gene-set GMT file does not exist: {path}")
         out = {}
         for line in path.read_text().splitlines():
             if not line.strip():
@@ -44,6 +43,28 @@ def _resource(sets, resource_version):
     return {"resource_version": resource_version, "resource_sha256": digest, "n_sets": len(sets)}
 
 
+def _load_gene_set_resource(gp, gene_sets, resource_version, organism):
+    if (
+        isinstance(gene_sets, str)
+        and gene_sets.strip()
+        and "/" not in gene_sets
+        and "\\" not in gene_sets
+        and not gene_sets.lower().endswith(".gmt")
+        and not Path(gene_sets).exists()
+    ):
+        # Leave gene-set size filtering to the analysis backend.
+        downloaded = gp.get_library(name=gene_sets, organism=organism, max_size=maxsize)
+        sets = read_gene_sets(downloaded)
+        if resource_version is None:
+            resource_version = f"Enrichr:{organism}:{gene_sets}"
+        resource = _resource(sets, resource_version)
+        resource.update(enrichr_library=gene_sets, enrichr_organism=organism)
+        return sets, resource
+
+    sets = read_gene_sets(gene_sets)
+    return sets, _resource(sets, resource_version)
+
+
 def _gene_ids(adata, genes, gene_id_col):
     if gene_id_col is None:
         return pd.Series(list(genes), index=genes, dtype=str)
@@ -59,7 +80,8 @@ def ora(
     adata,
     *,
     gene_sets,
-    resource_version,
+    resource_version=None,
+    organism="Human",
     de_key="de",
     direction="both",
     alpha=0.05,
@@ -67,16 +89,15 @@ def ora(
     gene_id_col=None,
     key_added="ora",
 ):
-    """Local ORA with the tested-gene universe, optionally separate up/down lists."""
+    """Run ORA with the tested-gene universe and an Enrichr library, GMT, or dict."""
     from .get import result
     from .tl import label_significance
 
     require_adata(adata)
     if direction not in {"both", "up", "down"}:
         raise ValueError("direction must be both, up, or down.")
-    sets = read_gene_sets(gene_sets)
-    resource = _resource(sets, resource_version)
     gp = dependency("gseapy", "enrichment")
+    sets, resource = _load_gene_set_resource(gp, gene_sets, resource_version, organism)
     de = label_significance(result(adata, de_key), alpha=alpha, lfc_threshold=lfc_threshold)
     eligible = de[de.status.eq("tested")].copy()
     mapped = _gene_ids(adata, eligible.gene, gene_id_col).to_numpy()
@@ -129,7 +150,8 @@ def gsea(
     adata,
     *,
     gene_sets,
-    resource_version,
+    resource_version=None,
+    organism="Human",
     de_key="de",
     score="statistic",
     gene_id_col=None,
@@ -138,13 +160,12 @@ def gsea(
     key_added="gsea",
     backend_options=None,
 ):
-    """Preranked GSEA using all finite fitted-gene statistics; retain leading edges."""
+    """Run preranked GSEA with an Enrichr library, GMT, or dict and retain leading edges."""
     from .get import rank_genes
 
     require_adata(adata)
     gp = dependency("gseapy", "enrichment")
-    sets = read_gene_sets(gene_sets)
-    resource = _resource(sets, resource_version)
+    sets, resource = _load_gene_set_resource(gp, gene_sets, resource_version, organism)
     rank = rank_genes(adata, key=de_key, score=score)
     input_rank_size = len(rank)
     mapped = _gene_ids(adata, rank.index, gene_id_col)
@@ -199,7 +220,8 @@ def score_gene_sets(
     adata,
     *,
     gene_sets,
-    resource_version,
+    resource_version=None,
+    organism="Human",
     method="ssgsea",
     layer,
     input_type,
@@ -209,15 +231,14 @@ def score_gene_sets(
     copy=False,
     backend_options=None,
 ):
-    """Store sample-by-gene-set scores in obsm, distinct from contrast-level GSEA."""
+    """Score samples with an Enrichr library, GMT, or dict and store scores in obsm."""
     adata = working(adata, copy)
     if method not in {"ssgsea", "gsva"}:
         raise ValueError("method must be ssgsea or gsva.")
     if input_type == "counts":
         raise ValueError("Normalize expression before sample-level gene-set scoring.")
     gp = dependency("gseapy", "enrichment")
-    sets = read_gene_sets(gene_sets)
-    resource = _resource(sets, resource_version)
+    sets, resource = _load_gene_set_resource(gp, gene_sets, resource_version, organism)
     expression = pd.DataFrame(
         dense(matrix(adata, layer, input_type=input_type)).T,
         index=adata.var_names,
