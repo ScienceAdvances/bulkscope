@@ -264,9 +264,7 @@ def test_two_groups(
                 if len(differences) < 50:
                     statistic = float(ranks[differences > 0].sum())
                     if ties or zeros:
-                        p_value = _signed_rank_exact_p(
-                            nonzero_ranks, statistic, alternative
-                        )
+                        p_value = _signed_rank_exact_p(nonzero_ranks, statistic, alternative)
                     else:
                         result = sstats.wilcoxon(
                             differences,
@@ -291,14 +289,10 @@ def test_two_groups(
             ties = len(np.unique(combined)) != len(combined)
             if len(x) < 50 and len(y) < 50:
                 if ties:
-                    statistic = float(
-                        ranks[: len(x)].sum() - len(x) * (len(x) + 1) / 2.0
-                    )
+                    statistic = float(ranks[: len(x)].sum() - len(x) * (len(x) + 1) / 2.0)
                     p_value = _two_sample_exact_p(ranks, len(x), statistic, alternative)
                 else:
-                    result = sstats.mannwhitneyu(
-                        x, y, alternative=alternative, method="exact"
-                    )
+                    result = sstats.mannwhitneyu(x, y, alternative=alternative, method="exact")
                     statistic, p_value = float(result.statistic), float(result.pvalue)
             else:
                 result = sstats.mannwhitneyu(

@@ -167,16 +167,16 @@ def test_enrichment_dot_and_bar_from_dataframe_and_anndata(dataset, tmp_path):
     bar.figure.savefig(tmp_path / "enrich_bar.png")
     plt.close(bar.figure)
 
-    legacy = pd.DataFrame(
-        {"Term": ["T1", "T2"], "Adjusted P-value": [0.01, 0.04]}
-    )
+    legacy = pd.DataFrame({"Term": ["T1", "T2"], "Adjusted P-value": [0.01, 0.04]})
     legacy_ax = mr.pl.enrichment(legacy, top_n=2)
     assert legacy_ax.get_xlabel() == "−log10 adjusted p-value"
     assert len(legacy_ax.collections) == 1
     legacy_ax.figure.savefig(tmp_path / "legacy.png")
     plt.close(legacy_ax.figure)
 
-    empty = mr.pl.enrichment(mr.enrich.ora(["missing"], universe=genes, gene_sets=sets, resource_version="v1"))
+    empty = mr.pl.enrichment(
+        mr.enrich.ora(["missing"], universe=genes, gene_sets=sets, resource_version="v1")
+    )
     assert any("No enrichment results" in text.get_text() for text in empty.texts)
     plt.close(empty.figure)
 

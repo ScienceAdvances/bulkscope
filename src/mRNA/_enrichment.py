@@ -205,9 +205,7 @@ def activity(
 
     adata = working(adata, copy)
     if method not in {"ulm", "mlm", "viper", "aucell", "gsva", "zscore"}:
-        raise ValueError(
-            "Supported activity methods: ulm, mlm, viper, aucell, gsva, zscore."
-        )
+        raise ValueError("Supported activity methods: ulm, mlm, viper, aucell, gsva, zscore.")
     if input_type == "counts":
         raise ValueError("Normalize expression before activity scoring.")
     if not isinstance(resource_version, str) or not resource_version.strip():

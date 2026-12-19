@@ -19,8 +19,9 @@ the feature axis. Fitted backend models live in a separate FittedModel object.
 | io | Labeled expression/featureCounts/quantifier imports, native h5ad persistence, exports and static reports |
 | annotation | Version stripping, mapping diagnostics, var annotation, explicit transcript count aggregation |
 | pp | QC, gene filtering, CPM/TPM/FPKM, transforms, TMM/DESeq2 normalization, exploratory batch adjustment |
-| tl | Designs, fitted models, contrasts, PCA/MDS/correlation, ORA/GSEA, scores, regulator activity, descriptive comparisons |
-| pl | Matplotlib QC, embedding, expression/correlation heatmaps, volcano/MA and enrichment plots |
+| tl | Designs, fitted models, contrasts, pairwise group tests, PCA/MDS/correlation, ORA/GSEA, scores, decoupler networks and consensus/activity tests, descriptive comparisons |
+| pl | Themed Matplotlib QC, embedding, expression/correlation heatmaps, box plots with significance brackets, volcano/MA and enrichment/GSEA plots |
+| enrich | Framework-agnostic ORA, GSEA, and ssGSEA/GSVA on pandas objects for cross-package use |
 | get | Copied expression/results, complete fitted-gene rankings and tested-gene universes |
 | datasets | Deterministic count and processed-microarray examples |
 
@@ -94,6 +95,43 @@ rank handling, tied ranks, seed, backend options, leading edges and plot profile
 HDF5 profile keys use generated identifiers instead of pathway names containing
 slashes. Sample ssGSEA/GSVA matrices and decoupler 2.x network scores go into
 `obsm`; they are distinct from contrast-level enrichment and are not count data.
+
+## Group comparisons, enrichment, and activity bridges
+
+`tl.pairwise_tests` and `pl.boxplot` / `pl.gene_expression` share one contract.
+The default is a two-sided Wilcoxon rank-sum test across every pair of groups,
+with no multiple-testing correction. For fewer than 50 observations per group
+the p-value uses the exact conditional permutation distribution including ties
+and zero differences, matching R `stats::wilcox.test`; larger samples use the
+normal approximation. Paired tests use the signed-rank conditional
+distribution with zero differences excluded from the statistic. T-tests are
+Welch by default (`equal_var=False`) and paired t-tests use differences.
+Optional corrections are Holm, Bonferroni, and Benjamini-Hochberg. Brackets show
+the exact p-value plus significance stars by default; explicit `comparisons`
+restrict and order the tested pairs. Effect sizes are Cliff's delta, matched
+rank-biserial correlation, Cohen's d, or Cohen's dz according to the test.
+
+`mr.enrich` owns the numerical enrichment core for pandas inputs. AnnData
+adapters in `tl.ora`, `tl.gsea`, and `tl.score_gene_sets` only derive the
+universe or ranking and record provenance; table attrs carry the same
+parameters for callers that store results elsewhere. ORA restricts terms to the
+tested background before size filtering. GSEA keeps the full finite ranking.
+`cellscope` and `perturbscope` consume `mr.enrich` and return the same tidy
+DataFrames.
+
+Decoupler integration consists of resource loading (`tl.network`, cached and
+hashed), single-method activity (`ulm`, `mlm`, `viper`, `aucell`, `gsva`,
+`zscore`), multi-method consensus (`tl.consensus_activity`), and feature-wise
+group testing of activity scores (`tl.activity_de`). Scores and adjusted
+activity p-values live in `obsm`; networks, source hashes, methods, and
+per-method options are recorded. Activity analysis consumes normalized
+expression and is not count inference.
+
+Plot styling is centralized in a mutable, context-manageable theme
+(`set_theme`, `use_theme`, `reset_theme`, `get_theme`) supplying categorical,
+sequential, diverging, and significance colours plus typography and grid
+defaults. Plots accept either AnnData results or framework-independent
+DataFrames where applicable.
 
 ## Extension scope
 

@@ -45,9 +45,7 @@ def de_adata():
 def test_enrich_ora_columns_match_hypergeometric(de_adata):
     _, genes = de_adata
     sets = {"top": genes[:10], "mixed": genes[5:20], "small": genes[:2]}
-    table = mr.enrich.ora(
-        genes[:12], universe=genes, gene_sets=sets, resource_version="fixture-v1"
-    )
+    table = mr.enrich.ora(genes[:12], universe=genes, gene_sets=sets, resource_version="fixture-v1")
     assert set(table.Term) == {"top", "mixed", "small"}
     for column in ("Count", "SetSize", "GeneRatio", "BgRatio", "Genes"):
         assert column in table.columns
@@ -89,7 +87,9 @@ def test_enrich_ora_size_filter_universe_and_empty(de_adata):
     )
     assert outside.attrs["mRNA"]["genes_outside_universe"] == 1
     assert outside.attrs["mRNA"]["selected_genes"] == genes[:5]
-    empty = mr.enrich.ora(["not_in_universe"], universe=genes, gene_sets=sets, resource_version="v1")
+    empty = mr.enrich.ora(
+        ["not_in_universe"], universe=genes, gene_sets=sets, resource_version="v1"
+    )
     assert empty.empty and "GeneRatio" in empty.columns
     with pytest.raises(TypeError, match="iterable"):
         mr.enrich.ora("G000", universe=genes, gene_sets=sets, resource_version="v1")
@@ -151,9 +151,7 @@ def test_tl_gsea_wrapper_and_score_roundtrip(de_adata, tmp_path):
     assert a.uns["mRNA"]["gsea"]["parameters"]["seed"] == 42
     assert len(a.uns["mRNA"]["gsea"]["profiles"]) == 2
     assert table.set_index("Term").loc["top", "NES"] > 0
-    expression = pd.DataFrame(
-        a.X.T, index=a.var_names, columns=a.obs_names
-    )
+    expression = pd.DataFrame(a.X.T, index=a.var_names, columns=a.obs_names)
     scores = mr.enrich.score(
         expression,
         gene_sets=sets,

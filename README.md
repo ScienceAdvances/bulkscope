@@ -159,6 +159,62 @@ filtering may yield a missing adjusted p-value, which is preserved.
 `lfc_threshold` controls result labeling, not the statistical null hypothesis.
 No automated majority-vote combination of backend p-values is provided.
 
+## Pairwise group comparisons and box plots
+
+`tl.pairwise_tests` compares one gene between sample groups and returns a tidy
+table; `pl.gene_expression` draws a box plot with significance brackets. By
+default the test is a two-sided Wilcoxon rank-sum test, every pair of groups is
+compared, and no multiple-testing correction is applied. For small samples the
+exact conditional permutation distribution is used, including ties and zero
+differences, matching R `stats::wilcox.test`; larger samples use the normal
+approximation. Effect sizes and `stars` are included in the table.
+
+```python
+table = mr.tl.pairwise_tests(
+    adata, gene=adata.var_names[0], groupby="condition", layer="logtpm"
+)
+ax = mr.pl.gene_expression(
+    adata, gene=adata.var_names[0], groupby="condition", layer="logtpm"
+)
+```
+
+Common options:
+
+- `test`: `"wilcoxon"` (default) or `"t"`. Pass `test=None` to draw boxes
+  without brackets. `equal_var=False` keeps Welch's t-test; `alternative`
+  accepts `"two-sided"`, `"greater"`, or `"less"`.
+- `paired=True`: paired Wilcoxon signed-rank or paired t-test. Samples are
+  matched by their order of appearance within each group.
+- `correction`: `"none"` (default), `"holm"`, `"bonferroni"`, or `"bh"`.
+  Adjusted p-values are reported in `p_adj` and drive the annotations.
+- `label_format`: `"p_star"` (default) prints the exact p-value plus stars,
+  `"p"` prints only the p-value, and `"star"` prints stars only. Stars use
+  `**** p < 0.0001`, `*** p < 0.001`, `** p < 0.01`, `* p < 0.05`, otherwise
+  `ns`.
+- `comparisons`: an explicit ordered list of `(group1, group2)` pairs to draw
+  instead of all pairs. `order`: the complete group order; it also sets the
+  pair order and x-axis order.
+- `pl.boxplot(values, groups, ...)` provides the same statistics and brackets
+  for arbitrary arrays without an AnnData object.
+
+## Plot theme
+
+Plots use a shared theme with an Okabe-Ito category palette, sequential and
+diverging colour maps, and consistent fonts, spines, and significance colours.
+
+```python
+mr.pl.set_theme(palette=("#0072B2", "#D55E00"), font_size=10, grid=True)
+with mr.pl.use_theme(up_color="#C0392B", tick_size=8):
+    ax = mr.pl.volcano(adata)
+mr.pl.reset_theme()
+```
+
+`set_theme` accepts `palette`, `sequential`, `diverging`, `up_color`,
+`down_color`, `ns_color`, `grid_color`, `text_color`, `muted_color`,
+`axis_color`, `significance_color`, `font_size`, `title_size`, `label_size`,
+`tick_size`, `dpi`, `grid`, and `despine`. `get_theme()` returns the current
+mapping. Unknown keys raise `KeyError`.
+
 ## Annotation and functional scores
 
 `annotation.map_ids` returns mapped/unmapped/ambiguous diagnostics without
@@ -224,10 +280,70 @@ The classic single-term plot shows the running enrichment score above the gene
 set hits and the rank color strip. Its layout follows the first
 [GseaVis example](https://github.com/junjunlab/GseaVis#examples).
 
-`tl.score_gene_sets` stores ssGSEA/GSVA scores in `obsm`. `tl.activity` uses
-decoupler 2.x and an explicit TF/pathway network. These are sample-level scores,
-not integer count matrices. `pp.remove_batch_effect` produces an explicitly
-exploratory layer; differential expression should model batch covariates.
+The enrichplot-style `pl.enrichment` draws ORA dot or bar plots from a stored
+AnnData result or directly from a DataFrame returned by `mr.enrich.ora`; dot
+plots map GeneRatio to x, gene count to dot size, and -log10 adjusted p-value to
+colour. `pl.gsea_dotplot` shows top terms by FDR, `pl.gsea_bubbleplot` maps
+nominal p-values and leading-edge counts, `pl.gsea` draws a single running
+score, and `pl.gsea_ridge` stacks running-score density ridges for top terms.
+
+```python
+mr.pl.enrichment(adata, key="ora", kind="dot", top_n=15)
+mr.pl.gsea_ridge(adata, key="gsea", top_n=12)
+```
+
+For use outside an AnnData workflow, `mr.enrich` exposes the same
+framework-agnostic core on pandas objects and returns DataFrames whose
+`attrs["mRNA"]` carry the resolved provenance:
+
+```python
+ora = mr.enrich.ora(
+    genes=["GENE1"], universe=universe, gene_sets="GO_Biological_Process_2023"
+)
+ranked = mr.enrich.gsea(scores, gene_sets=gene_sets, resource_version="local-v1")
+scores_table = mr.enrich.score(
+    genes_by_samples, gene_sets=gene_sets, method="ssgsea", resource_version="local-v1"
+)
+```
+
+`cellscope` and `perturbscope` call this namespace instead of duplicating the
+enrichment implementation.
+
+`tl.score_gene_sets` stores ssGSEA/GSVA scores in `obsm`. These are sample-level
+scores, not integer count matrices. `pp.remove_batch_effect` produces an
+explicitly exploratory layer; differential expression should model batch
+covariates.
+
+## Decoupler activity, networks, and differential activity
+
+`tl.activity` runs one decoupler method (`ulm`, `mlm`, `viper`, `aucell`, `gsva`,
+or `zscore`) on normalized expression with an explicit signed network and
+stores scores in `obsm["activity_<method>"]`. `tl.network` retrieves a decoupler
+resource (`collectri`, `dorothea`, `progeny`, `hallmark`, or `resource` with
+`resource_name`) with source/target/weight columns, explicit resource version,
+content hash, and in-memory caching; set `use_cache=False` or call
+`tl.clear_network_cache()` to refetch.
+
+```python
+net = mr.tl.network("collectri", organism="human")
+mr.tl.activity(
+    adata, net, method="ulm", layer="logtpm", input_type="logtpm",
+    resource_version=net.attrs["mRNA"]["resource_version"]
+)
+mr.tl.consensus_activity(
+    adata, net, methods=("ulm", "mlm", "viper", "aucell"),
+    layer="logtpm", input_type="logtpm", key_added="activity_consensus",
+)
+```
+
+`consensus_activity` combines at least two methods with
+`decoupler.mt.consensus`; `backend_options` may be shared or a per-method
+mapping. `tl.activity_de` tests every activity feature between sample groups
+using the same pairwise-test contract and stores a long table with `feature`,
+`group1`, `group2`, `p_value`, `p_adj`, group means, and `difference` in
+`uns["mRNA"]`. `pl.activity_heatmap` displays samples or group means from any
+`obsm` score matrix. Sample-level activity requires normalized expression and
+is distinct from contrast-level DE.
 
 ## Clustered gene expression
 

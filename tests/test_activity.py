@@ -27,7 +27,12 @@ def test_activity_supports_all_decoupler_methods(activity_data, method):
     a, network = activity_data
     shape = a.shape
     mr.tl.activity(
-        a, network, method=method, resource_version="fixture", layer=None, input_type="log_expression"
+        a,
+        network,
+        method=method,
+        resource_version="fixture",
+        layer=None,
+        input_type="log_expression",
     )
     scores = a.obsm[f"activity_{method}"]
     assert isinstance(scores, pd.DataFrame)
@@ -43,14 +48,14 @@ def test_activity_supports_all_decoupler_methods(activity_data, method):
 def test_activity_rejects_counts_and_unknown_method(activity_data):
     a, network = activity_data
     with pytest.raises(ValueError, match="Normalize expression"):
-        mr.tl.activity(
-            a, network, layer=None, input_type="counts", resource_version="fixture"
-        )
+        mr.tl.activity(a, network, layer=None, input_type="counts", resource_version="fixture")
     with pytest.raises(ValueError, match="Supported activity methods"):
         mr.tl.activity(a, network, method="magic", layer=None, input_type="log_expression")
     bad_network = pd.DataFrame({"source": ["a"], "gene": ["b"]})
     with pytest.raises(ValueError, match="source and target"):
-        mr.tl.activity(a, bad_network, layer=None, input_type="log_expression", resource_version="x")
+        mr.tl.activity(
+            a, bad_network, layer=None, input_type="log_expression", resource_version="x"
+        )
 
 
 def test_consensus_activity_matches_decoupler_and_records(activity_data, tmp_path):
@@ -75,9 +80,10 @@ def test_consensus_activity_matches_decoupler_and_records(activity_data, tmp_pat
     assert entry["backend"] == "decoupler"
     assert entry["parameters"]["methods"] == ["ulm", "viper", "zscore"]
     assert entry["parameters"]["backend_options"]["ulm"] == {"tmin": 5}
-    assert entry["parameters"]["network_sha256"] == hashlib.sha256(
-        network.to_csv(index=False).encode()
-    ).hexdigest()
+    assert (
+        entry["parameters"]["network_sha256"]
+        == hashlib.sha256(network.to_csv(index=False).encode()).hexdigest()
+    )
 
     from anndata import AnnData
 
@@ -104,9 +110,7 @@ def test_consensus_activity_validation(activity_data):
             a, network, methods=("ulm", "magic"), layer=None, input_type="log_expression"
         )
     with pytest.raises(ValueError, match="Normalize expression"):
-        mr.tl.consensus_activity(
-            a, network, layer=None, input_type="counts"
-        )
+        mr.tl.consensus_activity(a, network, layer=None, input_type="counts")
     with pytest.raises(ValueError, match="unused methods"):
         mr.tl.consensus_activity(
             a,
@@ -139,7 +143,10 @@ def test_network_fetch_metadata_caching_and_validation(monkeypatch):
     meta = frame.attrs["mRNA"]
     assert meta["network"] == "collectri"
     assert meta["n_edges"] == 4 and meta["n_sources"] == 2 and meta["n_targets"] == 3
-    assert "decoupler:" in meta["resource_version"] and "remove_complexes=True" in meta["resource_version"]
+    assert (
+        "decoupler:" in meta["resource_version"]
+        and "remove_complexes=True" in meta["resource_version"]
+    )
     assert len(meta["network_sha256"]) == 64
     assert calls == [("human", {"remove_complexes": True})]
 
@@ -150,9 +157,7 @@ def test_network_fetch_metadata_caching_and_validation(monkeypatch):
     assert fresh.loc[0, "target"] == "g1"
     assert fresh.attrs["mRNA"]["network_sha256"] == meta["network_sha256"]
 
-    uncached = mr.tl.network(
-        "collectri", organism="human", remove_complexes=True, use_cache=False
-    )
+    uncached = mr.tl.network("collectri", organism="human", remove_complexes=True, use_cache=False)
     assert len(calls) == 2
     pd.testing.assert_frame_equal(uncached, frame)
 
@@ -165,7 +170,12 @@ def test_network_fetch_metadata_caching_and_validation(monkeypatch):
 def test_activity_de_matches_pairwise_contract_and_records(activity_data, tmp_path):
     a, network = activity_data
     mr.tl.activity(
-        a, network, method="ulm", resource_version="fixture", layer=None, input_type="log_expression"
+        a,
+        network,
+        method="ulm",
+        resource_version="fixture",
+        layer=None,
+        input_type="log_expression",
     )
     table = mr.tl.activity_de(a, groupby="condition", activity_key="activity_ulm")
     assert list(table.columns)[0] == "feature"
@@ -192,9 +202,7 @@ def test_activity_de_matches_pairwise_contract_and_records(activity_data, tmp_pa
     assert set(table.feature) == {"TF1", "TF2"}
     scores = a.obsm["activity_ulm"]
     for feature in ("TF1", "TF2"):
-        expected = mr.tl.pairwise_groups(
-            scores[feature].to_numpy(), a.obs.condition.to_numpy()
-        )
+        expected = mr.tl.pairwise_groups(scores[feature].to_numpy(), a.obs.condition.to_numpy())
         row = table[table.feature.eq(feature)].iloc[0]
         assert row["p_value"] == pytest.approx(expected.p_value.iloc[0])
         assert row["method"] == "wilcoxon" and row["correction"] == "none"
@@ -220,7 +228,13 @@ def test_activity_de_matches_pairwise_contract_and_records(activity_data, tmp_pa
         key_added="activity_stage_de",
     )
     assert len(multi) == 4
-    assert [tuple(pair) for pair in zip(multi.loc[multi.feature.eq("TF1"), "group1"], multi.loc[multi.feature.eq("TF1"), "group2"])] == [
+    assert [
+        tuple(pair)
+        for pair in zip(
+            multi.loc[multi.feature.eq("TF1"), "group1"],
+            multi.loc[multi.feature.eq("TF1"), "group2"],
+        )
+    ] == [
         ("late", "early"),
         ("early", "mid"),
     ]

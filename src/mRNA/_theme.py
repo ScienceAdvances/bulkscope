@@ -101,9 +101,7 @@ def color_cycle(n, palette=None):
 def sequential_cmap():
     """Continuous colour map for significance or magnitude encodings."""
     colors = dependency("matplotlib.colors", "plot")
-    return colors.LinearSegmentedColormap.from_list(
-        "mRNA_sequential", list(_THEME["sequential"])
-    )
+    return colors.LinearSegmentedColormap.from_list("mRNA_sequential", list(_THEME["sequential"]))
 
 
 def diverging_cmap():

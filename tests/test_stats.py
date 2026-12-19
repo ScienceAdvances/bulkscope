@@ -155,9 +155,7 @@ def test_effect_sizes_follow_direction():
     assert large["effect_size_type"] == "cliffs_delta"
     reversed_result = mr.tl.test_two_groups([1, 2, 3, 4], [10, 11, 12, 13])
     assert reversed_result["effect_size"] == pytest.approx(-1.0)
-    paired = mr.tl.test_two_groups(
-        [5, 6, 7, 8, 9, 10], [4, 4, 6, 7, 8, 9], paired=True
-    )
+    paired = mr.tl.test_two_groups([5, 6, 7, 8, 9, 10], [4, 4, 6, 7, 8, 9], paired=True)
     assert paired["effect_size_type"] == "matched_rank_biserial"
     assert paired["p_value"] < 0.05
     cohen = mr.tl.test_two_groups([10, 11, 12, 13], [1, 2, 3, 4], method="t")
@@ -210,9 +208,7 @@ def test_boxplot_draws_all_pairs_and_labels_both_p_and_stars():
     ax = mr.pl.boxplot(unpaired.value, unpaired.group)
     table = mr.tl.pairwise_groups(unpaired.value, unpaired.group)
     assert len(ax.texts) == 6
-    assert [text.get_text() for text in ax.texts] == [
-        mr.tl.format_p_value(p) for p in table.p_adj
-    ]
+    assert [text.get_text() for text in ax.texts] == [mr.tl.format_p_value(p) for p in table.p_adj]
     assert all("p = " in text.get_text() for text in ax.texts)
     labels = [tick.get_text() for tick in ax.get_xticklabels()]
     assert labels == ["ctrl", "low", "mid", "high"]

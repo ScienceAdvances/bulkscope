@@ -58,9 +58,7 @@ def network(
     dc = dependency("decoupler", "activity")
     key = str(name).strip().lower()
     if key not in _NETWORK_NAMES:
-        raise ValueError(
-            "name must be collectri, dorothea, progeny, hallmark, or resource."
-        )
+        raise ValueError("name must be collectri, dorothea, progeny, hallmark, or resource.")
     if key == "resource" and not resource_name:
         raise ValueError("resource_name is required when name='resource'.")
     if resource_version is None:
@@ -256,8 +254,7 @@ def activity_de(
         )
         finite = np.isfinite(values)
         means = {
-            level: float(np.nanmean(values[groups == level]))
-            for level in pd.unique(groups[finite])
+            level: float(np.nanmean(values[groups == level])) for level in pd.unique(groups[finite])
         }
         table.insert(0, "feature", str(feature))
         table["mean1"] = table.group1.map(means).astype(float)
