@@ -16,7 +16,7 @@ def expression(adata, *, layer=None):
 
 def result(adata, key="de"):
     require_adata(adata)
-    return adata.uns["mRNA"][key]["table"].copy()
+    return adata.uns["bulkscope"][key]["table"].copy()
 
 
 def rank_genes(adata, *, key="de", score="statistic", duplicate_policy="error"):

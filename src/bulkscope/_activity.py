@@ -51,7 +51,7 @@ def network(
     ``name`` is one of ``collectri``, ``dorothea``, ``progeny``, ``hallmark``,
     or ``resource`` (which requires ``resource_name``). ``options`` are passed
     to the decoupler loader (for example ``levels`` or ``top``). Returns a
-    DataFrame with source/target/weight columns; ``frame.attrs['mRNA']`` holds
+    DataFrame with source/target/weight columns; ``frame.attrs['bulkscope']`` holds
     the resource version, content hash, organism, and edge/ node counts.
     Fetched frames are cached in memory; each call returns a copy.
     """
@@ -95,7 +95,7 @@ def network(
     frame["weight"] = pd.to_numeric(frame["weight"], errors="raise").astype(float)
     frame = frame.dropna(subset=["source", "target", "weight"]).reset_index(drop=True)
     digest = hashlib.sha256(frame.to_csv(index=False).encode()).hexdigest()
-    frame.attrs["mRNA"] = {
+    frame.attrs["bulkscope"] = {
         "network": key,
         "resource_name": None if resource_name is None else str(resource_name),
         "organism": str(organism),
@@ -146,7 +146,7 @@ def consensus_activity(
 
     ``backend_options`` may be a common option dict or a ``{method: {...}}``
     mapping. Scores are stored in ``obsm[key_added]`` and adjusted p-values in
-    ``obsm[key_added + '_padj']``; ``network.attrs['mRNA']`` is used for
+    ``obsm[key_added + '_padj']``; ``network.attrs['bulkscope']`` is used for
     provenance when the frame came from ``tl.network``.
     """
     from anndata import AnnData
@@ -180,7 +180,7 @@ def consensus_activity(
     if "padj_consensus" in temporary.obsm:
         adata.obsm[f"{key_added}_padj"] = temporary.obsm["padj_consensus"].copy()
     digest = hashlib.sha256(network.to_csv(index=False).encode()).hexdigest()
-    provenance = dict(getattr(network, "attrs", {}).get("mRNA", {}) or {})
+    provenance = dict(getattr(network, "attrs", {}).get("bulkscope", {}) or {})
     record(
         adata,
         key_added,
@@ -223,7 +223,7 @@ def activity_de(
     by default, no correction, all pairs unless ``comparisons`` is given.
     Returns a long table with the feature column first plus group means and
     their difference (mean1 - mean2); adjusted p-values are computed within
-    each feature. The table is recorded at ``uns['mRNA'][key_added]``.
+    each feature. The table is recorded at ``uns['bulkscope'][key_added]``.
     """
     adata = working(adata, copy)
     if activity_key not in adata.obsm:

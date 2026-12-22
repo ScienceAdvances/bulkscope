@@ -4,14 +4,14 @@ from pathlib import Path
 
 import pandas as pd
 
-import mRNA as mr
-from mRNA._design import build_design
+import bulkscope as bs
+from bulkscope._design import build_design
 
 outdir = Path(__file__).parent
-counts = mr.datasets.toy_counts(seed=19)
-arrays = mr.datasets.toy_microarray(seed=19)
-mr.get.expression(counts, layer="counts").to_csv(outdir / "counts.csv")
-mr.get.expression(arrays).to_csv(outdir / "microarray.csv")
+counts = bs.datasets.toy_counts(seed=19)
+arrays = bs.datasets.toy_microarray(seed=19)
+bs.get.expression(counts, layer="counts").to_csv(outdir / "counts.csv")
+bs.get.expression(arrays).to_csv(outdir / "microarray.csv")
 counts.obs.to_csv(outdir / "metadata.csv")
 design, _ = build_design(counts.obs, "~batch+condition")
 design.to_csv(outdir / "design.csv")

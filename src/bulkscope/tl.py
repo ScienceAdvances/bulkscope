@@ -1,22 +1,25 @@
 """Sample-level bulk inference, exploration, and functional interpretation."""
 
 from dataclasses import dataclass, field
+from functools import singledispatch
+from sys import maxsize
 
 import numpy as np
 import pandas as pd
+from anndata import AnnData
 from scipy import stats
 
+from . import _enrichment as _adata_enrich
 from . import _limma
+from . import _enrich_table as _table_enrich
 from ._activity import activity_de as activity_de
 from ._activity import clear_network_cache as clear_network_cache
 from ._activity import consensus_activity as consensus_activity
 from ._activity import network as network
 from ._core import dense, dependency, matrix, record, require_adata, working
 from ._design import build_design, contrast_vector
+from ._enrich_core import read_gene_sets as read_gene_sets
 from ._enrichment import activity as activity
-from ._enrichment import gsea as gsea
-from ._enrichment import ora as ora
-from ._enrichment import score_gene_sets as score_gene_sets
 from ._stats import adjust_pvalues as adjust_pvalues
 from ._stats import format_p_value as format_p_value
 from ._stats import pairwise_groups as pairwise_groups
@@ -118,7 +121,7 @@ def fit(
     if input_type == "counts" and (m.sum(axis=1) == 0).any():
         raise ValueError("Count inference requires nonempty libraries.")
     if (
-        adata.uns.get("mRNA", {}).get(layer or "X", {}).get("parameters", {}).get("purpose")
+        adata.uns.get("bulkscope", {}).get(layer or "X", {}).get("parameters", {}).get("purpose")
         == "exploration_only"
     ):
         raise ValueError("Batch-adjusted exploratory expression must not be used for DE.")
@@ -245,7 +248,7 @@ def contrast(
     TREAT hypothesis is explicitly requested with backend_options={'lfc': ...}.
     """
     if not isinstance(model, FittedModel):
-        raise TypeError("model must be returned by mRNA.tl.fit.")
+        raise TypeError("model must be returned by bulkscope.tl.fit.")
     if (
         list(model.source.obs_names) != model.parameters["sample_ids"]
         or list(model.source.var_names) != model.parameters["original_gene_ids"]
@@ -416,7 +419,7 @@ def pairwise_tests(
     By default every pair of groups is compared with a two-sided Wilcoxon
     rank-sum test and no multiple-testing correction is applied. Pass explicit
     ``(group1, group2)`` pairs to restrict comparisons and preserve their
-    order. The table is stored in ``adata.uns['mRNA'][key_added]``.
+    order. The table is stored in ``adata.uns['bulkscope'][key_added]``.
     """
     from .get import expression
 
@@ -448,9 +451,10 @@ def pairwise_tests(
             "method": table.method.iloc[0],
             "paired": bool(paired),
             "correction": table.correction.iloc[0],
-            "comparisons": [[str(first), str(second)] for first, second in zip(
-                table.group1, table.group2, strict=True
-            )],
+            "comparisons": [
+                [str(first), str(second)]
+                for first, second in zip(table.group1, table.group2, strict=True)
+            ],
             "order": [str(level) for level in order] if order is not None else None,
             "alternative": alternative,
             "equal_var": bool(equal_var),
@@ -586,7 +590,7 @@ def cluster_genes(
         backend=backend,
         table=table,
     )
-    entry = adata.uns["mRNA"][key_added]
+    entry = adata.uns["bulkscope"][key_added]
     entry["profiles"] = values[row_order]
     if membership is not None:
         entry["membership"] = membership
@@ -715,3 +719,242 @@ def compare_results(adata, *, keys, alpha=0.05, lfc_threshold=0, key_added="comp
         table=out,
     )
     return out
+
+
+# ---------------------------------------------------------------------------
+# Functional interpretation: singledispatch on the first argument
+# ---------------------------------------------------------------------------
+# ``functools.singledispatch`` picks the implementation from ``type(data)``:
+# the generic branch handles table inputs and AnnData has a registered branch.
+# Other containers (e.g. MuData) can later be added with ``ora.register(MuData)``
+# without changing the public signature. The first argument must be positional.
+
+
+_UNSET = object()
+
+
+def _one_column(data, function):
+    if isinstance(data, pd.DataFrame):
+        if data.shape[1] != 1:
+            raise TypeError(
+                f"{function} expects a Series/Index/list of gene IDs or a one-column "
+                "DataFrame when the first argument is not an AnnData."
+            )
+        return data.iloc[:, 0]
+    return data
+
+
+@singledispatch
+def ora(
+    data,
+    *,
+    gene_sets,
+    resource_version=None,
+    organism="Human",
+    min_size=1,
+    max_size=maxsize,
+    universe=None,
+):
+    """Run over-representation analysis; dispatch on the type of ``data``.
+
+    Table branch (default): ``data`` is a gene collection (list/Index/Series or
+    one-column DataFrame), ``universe`` is required, and a tidy DataFrame with
+    provenance in ``table.attrs['bulkscope']`` is returned.
+
+    AnnData branch (``ora.register(AnnData)``): reads the stored DE table
+    ``de_key``, uses the tested genes as the universe, selects genes by
+    ``direction``/``alpha``/``lfc_threshold``, maps them with ``gene_id_col``,
+    and records the result under ``key_added``.
+
+    ``gene_sets`` may be an Enrichr library name, a local GMT path, or a
+    ``{term: [gene_ids]}`` dict.
+    """
+    if universe is None:
+        raise ValueError("universe is required when the first argument is not an AnnData.")
+    return _table_enrich.ora(
+        _one_column(data, "ora"),
+        universe=universe,
+        gene_sets=gene_sets,
+        resource_version=resource_version,
+        organism=organism,
+        min_size=min_size,
+        max_size=max_size,
+    )
+
+
+@ora.register(AnnData)
+def _(
+    data,
+    *,
+    gene_sets,
+    resource_version=None,
+    organism="Human",
+    min_size=1,
+    max_size=maxsize,
+    de_key="de",
+    direction="both",
+    alpha=0.05,
+    lfc_threshold=0,
+    gene_id_col=None,
+    key_added="ora",
+):
+    """AnnData branch of :func:`ora`."""
+    return _adata_enrich.ora(
+        data,
+        gene_sets=gene_sets,
+        resource_version=resource_version,
+        organism=organism,
+        de_key=de_key,
+        direction=direction,
+        alpha=alpha,
+        lfc_threshold=lfc_threshold,
+        gene_id_col=gene_id_col,
+        min_size=min_size,
+        max_size=max_size,
+        key_added=key_added,
+    )
+
+
+@singledispatch
+def gsea(
+    data,
+    *,
+    gene_sets,
+    resource_version=None,
+    organism="Human",
+    min_size=None,
+    max_size=None,
+    seed=0,
+    duplicate_policy="error",
+    backend_options=None,
+    return_profiles=False,
+):
+    """Run preranked GSEA; dispatch on the type of ``data``.
+
+    Table branch (default): ``data`` is a gene-indexed Series (or one-column
+    DataFrame of scores) ranked directly; returns the result table, or
+    ``(table, profiles)`` when ``return_profiles=True``.
+
+    AnnData branch (``gsea.register(AnnData)``): ranks the stored DE table
+    ``de_key`` by ``score``, maps gene IDs with ``gene_id_col``, stores the
+    result and profiles under ``key_added``, and returns the result table.
+    """
+    rank = _one_column(data, "gsea")
+    return _table_enrich.gsea(
+        rank,
+        gene_sets=gene_sets,
+        resource_version=resource_version,
+        organism=organism,
+        seed=seed,
+        duplicate_policy=duplicate_policy,
+        min_size=min_size,
+        max_size=max_size,
+        backend_options=backend_options,
+        return_profiles=return_profiles,
+    )
+
+
+@gsea.register(AnnData)
+def _(
+    data,
+    *,
+    gene_sets,
+    resource_version=None,
+    organism="Human",
+    de_key="de",
+    score="statistic",
+    gene_id_col=None,
+    duplicate_policy="error",
+    seed=0,
+    key_added="gsea",
+    backend_options=None,
+    min_size=None,
+    max_size=None,
+):
+    """AnnData branch of :func:`gsea`."""
+    return _adata_enrich.gsea(
+        data,
+        gene_sets=gene_sets,
+        resource_version=resource_version,
+        organism=organism,
+        de_key=de_key,
+        score=score,
+        gene_id_col=gene_id_col,
+        duplicate_policy=duplicate_policy,
+        seed=seed,
+        key_added=key_added,
+        backend_options=backend_options,
+        min_size=min_size,
+        max_size=max_size,
+    )
+
+
+@singledispatch
+def score_gene_sets(
+    data,
+    *,
+    gene_sets,
+    resource_version=None,
+    organism="Human",
+    method="ssgsea",
+    seed=0,
+    backend_options=None,
+):
+    """Score gene sets with ssGSEA or GSVA; dispatch on the type of ``data``.
+
+    Table branch (default): ``data`` is a genes x samples DataFrame scored
+    directly; returns the samples x terms scores DataFrame.
+
+    AnnData branch (``score_gene_sets.register(AnnData)``): scores the named
+    ``layer`` (declared with ``input_type``) and stores the sample x term scores
+    in ``obsm`` (``key_added`` defaults to ``score_<method>``).
+    """
+    if not isinstance(data, pd.DataFrame):
+        raise TypeError(
+            "score_gene_sets expects an AnnData or a genes x samples DataFrame "
+            "when the first argument is not an AnnData."
+        )
+    return _table_enrich.score(
+        data,
+        gene_sets=gene_sets,
+        method=method,
+        resource_version=resource_version,
+        organism=organism,
+        seed=seed,
+        backend_options=backend_options,
+    )
+
+
+@score_gene_sets.register(AnnData)
+def _(
+    data,
+    *,
+    gene_sets,
+    resource_version=None,
+    organism="Human",
+    method="ssgsea",
+    layer=_UNSET,
+    input_type=_UNSET,
+    gene_id_col=None,
+    seed=0,
+    key_added=None,
+    copy=False,
+    backend_options=None,
+):
+    """AnnData branch of :func:`score_gene_sets`."""
+    if layer is _UNSET or input_type is _UNSET:
+        raise TypeError("layer and input_type are required when the first argument is an AnnData.")
+    return _adata_enrich.score_gene_sets(
+        data,
+        gene_sets=gene_sets,
+        resource_version=resource_version,
+        organism=organism,
+        method=method,
+        layer=layer,
+        input_type=input_type,
+        gene_id_col=gene_id_col,
+        seed=seed,
+        key_added=key_added,
+        copy=copy,
+        backend_options=backend_options,
+    )

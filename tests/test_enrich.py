@@ -3,7 +3,7 @@ import pandas as pd
 import pytest
 from scipy.stats import hypergeom
 
-import mRNA as mr
+import bulkscope as bs
 
 
 @pytest.fixture
@@ -14,7 +14,7 @@ def de_adata():
     samples = [f"S{i:02d}" for i in range(8)]
     x = rng.normal(size=(8, 120))
     obs = pd.DataFrame({"group": ["ctrl"] * 4 + ["trt"] * 4}, index=samples)
-    a = mr.io.from_frames(
+    a = bs.io.from_frames(
         pd.DataFrame(x, index=samples, columns=genes), obs, input_type="log_expression"
     )
     scores = rng.normal(size=120)
@@ -32,7 +32,7 @@ def de_adata():
             "contrast": "trt vs ctrl",
         }
     )
-    a.uns["mRNA"]["de"] = {
+    a.uns["bulkscope"]["de"] = {
         "parameters": {"method": "fixture"},
         "backend": "fixture",
         "backend_version": "0",
@@ -45,7 +45,7 @@ def de_adata():
 def test_enrich_ora_columns_match_hypergeometric(de_adata):
     _, genes = de_adata
     sets = {"top": genes[:10], "mixed": genes[5:20], "small": genes[:2]}
-    table = mr.enrich.ora(genes[:12], universe=genes, gene_sets=sets, resource_version="fixture-v1")
+    table = bs.tl.ora(genes[:12], universe=genes, gene_sets=sets, resource_version="fixture-v1")
     assert set(table.Term) == {"top", "mixed", "small"}
     for column in ("Count", "SetSize", "GeneRatio", "BgRatio", "Genes"):
         assert column in table.columns
@@ -58,7 +58,7 @@ def test_enrich_ora_columns_match_hypergeometric(de_adata):
     mixed = table.set_index("Term").loc["mixed"]
     assert mixed["Count"] == 7 and mixed["SetSize"] == 15
     assert mixed["GeneRatio"] == pytest.approx(7 / 12)
-    metadata = table.attrs["mRNA"]
+    metadata = table.attrs["bulkscope"]
     assert metadata["resource_version"] == "fixture-v1"
     assert len(metadata["background"]) == 120
     assert metadata["n_selected"] == 12
@@ -69,7 +69,7 @@ def test_enrich_ora_columns_match_hypergeometric(de_adata):
 def test_enrich_ora_size_filter_universe_and_empty(de_adata):
     _, genes = de_adata
     sets = {"big": genes[:10], "mixed": genes[5:20], "small": genes[:2]}
-    table = mr.enrich.ora(
+    table = bs.tl.ora(
         genes[:12],
         universe=genes,
         gene_sets=sets,
@@ -78,44 +78,44 @@ def test_enrich_ora_size_filter_universe_and_empty(de_adata):
         max_size=12,
     )
     assert table.Term.tolist() == ["big"]
-    assert table.attrs["mRNA"]["n_sets_tested"] == 1
-    outside = mr.enrich.ora(
+    assert table.attrs["bulkscope"]["n_sets_tested"] == 1
+    outside = bs.tl.ora(
         genes[:5] + ["not_in_universe"],
         universe=genes,
         gene_sets={"big": genes[:10]},
         resource_version="fixture-v1",
     )
-    assert outside.attrs["mRNA"]["genes_outside_universe"] == 1
-    assert outside.attrs["mRNA"]["selected_genes"] == genes[:5]
-    empty = mr.enrich.ora(
+    assert outside.attrs["bulkscope"]["genes_outside_universe"] == 1
+    assert outside.attrs["bulkscope"]["selected_genes"] == genes[:5]
+    empty = bs.tl.ora(
         ["not_in_universe"], universe=genes, gene_sets=sets, resource_version="v1"
     )
     assert empty.empty and "GeneRatio" in empty.columns
     with pytest.raises(TypeError, match="iterable"):
-        mr.enrich.ora("G000", universe=genes, gene_sets=sets, resource_version="v1")
+        bs.tl.ora("G000", universe=genes, gene_sets=sets, resource_version="v1")
     with pytest.raises(ValueError, match="universe"):
-        mr.enrich.ora(genes[:2], universe=[], gene_sets=sets, resource_version="v1")
+        bs.tl.ora(genes[:2], universe=[], gene_sets=sets, resource_version="v1")
 
 
 def test_tl_ora_wrapper_records_core_parameters(de_adata, tmp_path):
     a, genes = de_adata
     sets = {"top": genes[:10], "mixed": genes[5:20]}
-    table = mr.tl.ora(a, gene_sets=sets, resource_version="fixture-v1", direction="up")
-    params = a.uns["mRNA"]["ora"]["parameters"]
+    table = bs.tl.ora(a, gene_sets=sets, resource_version="fixture-v1", direction="up")
+    params = a.uns["bulkscope"]["ora"]["parameters"]
     assert params["n_sets_tested"] == 2
     assert params["background_size"] == 120
     assert params["direction"] == "up"
     assert params["n_selected"] == 12
     assert params["resource_version"] == "fixture-v1"
     assert "Count" in table.columns and "GeneRatio" in table.columns
-    mr.io.write(a, tmp_path / "ora.h5ad")
+    bs.io.write(a, tmp_path / "ora.h5ad")
 
 
 def test_enrich_gsea_from_rank_series(de_adata):
     a, genes = de_adata
-    rank = mr.get.rank_genes(a)
+    rank = bs.get.rank_genes(a)
     sets = {"top": genes[:10], "mixed": genes[5:20], "small": genes[:2]}
-    table, profiles = mr.enrich.gsea(
+    table, profiles = bs.tl.gsea(
         rank,
         gene_sets=sets,
         resource_version="fixture-v1",
@@ -127,19 +127,19 @@ def test_enrich_gsea_from_rank_series(de_adata):
     )
     assert set(table.Term) == {"top", "mixed"}
     assert table.set_index("Term").loc["top", "NES"] > 0
-    assert table.attrs["mRNA"]["seed"] == 42
-    assert table.attrs["mRNA"]["backend_options"]["min_size"] == 5
-    assert table.attrs["mRNA"]["ranked_gene_ids"][0] == genes[0]
+    assert table.attrs["bulkscope"]["seed"] == 42
+    assert table.attrs["bulkscope"]["backend_options"]["min_size"] == 5
+    assert table.attrs["bulkscope"]["ranked_gene_ids"][0] == genes[0]
     assert set(profiles) == {"set_0", "set_1"}
     assert len(next(iter(profiles.values()))["running_score"]) == 120
     with pytest.raises(ValueError, match="nonempty"):
-        mr.enrich.gsea(pd.Series(dtype=float), gene_sets=sets, resource_version="v1")
+        bs.tl.gsea(pd.Series(dtype=float), gene_sets=sets, resource_version="v1")
 
 
 def test_tl_gsea_wrapper_and_score_roundtrip(de_adata, tmp_path):
     a, genes = de_adata
     sets = {"top": genes[:10], "mixed": genes[5:20]}
-    table = mr.tl.gsea(
+    table = bs.tl.gsea(
         a,
         gene_sets=sets,
         resource_version="fixture-v1",
@@ -148,11 +148,11 @@ def test_tl_gsea_wrapper_and_score_roundtrip(de_adata, tmp_path):
         max_size=50,
         backend_options={"permutation_num": 50},
     )
-    assert a.uns["mRNA"]["gsea"]["parameters"]["seed"] == 42
-    assert len(a.uns["mRNA"]["gsea"]["profiles"]) == 2
+    assert a.uns["bulkscope"]["gsea"]["parameters"]["seed"] == 42
+    assert len(a.uns["bulkscope"]["gsea"]["profiles"]) == 2
     assert table.set_index("Term").loc["top", "NES"] > 0
     expression = pd.DataFrame(a.X.T, index=a.var_names, columns=a.obs_names)
-    scores = mr.enrich.score(
+    scores = bs.tl.score_gene_sets(
         expression,
         gene_sets=sets,
         method="ssgsea",
@@ -160,12 +160,12 @@ def test_tl_gsea_wrapper_and_score_roundtrip(de_adata, tmp_path):
         backend_options={"min_size": 5},
     )
     assert scores.shape == (8, 2)
-    assert scores.attrs["mRNA"]["method"] == "ssgsea"
+    assert scores.attrs["bulkscope"]["method"] == "ssgsea"
     with pytest.raises(ValueError, match="unique"):
-        mr.enrich.score(
+        bs.tl.score_gene_sets(
             expression.set_axis(["dup"] * 120), gene_sets=sets, resource_version="fixture-v1"
         )
-    mr.tl.score_gene_sets(
+    bs.tl.score_gene_sets(
         a,
         gene_sets=sets,
         resource_version="fixture-v1",
@@ -175,4 +175,112 @@ def test_tl_gsea_wrapper_and_score_roundtrip(de_adata, tmp_path):
         backend_options={"min_size": 5},
     )
     np.testing.assert_allclose(a.obsm["score_ssgsea"].to_numpy(), scores.to_numpy(), atol=1e-8)
-    mr.io.write(a, tmp_path / "gsea.h5ad")
+    bs.io.write(a, tmp_path / "gsea.h5ad")
+
+
+def test_tl_ora_dispatches_between_adata_and_gene_tables(de_adata):
+    a, genes = de_adata
+    sets = {"top": genes[:10], "mixed": genes[5:20], "small": genes[:2]}
+    legacy = bs.tl.ora(genes[:12], universe=genes, gene_sets=sets, resource_version="fixture-v1")
+    from_list = bs.tl.ora(genes[:12], universe=genes, gene_sets=sets, resource_version="fixture-v1")
+    from_series = bs.tl.ora(
+        pd.Series(genes[:12]), universe=pd.Index(genes), gene_sets=sets, resource_version="fixture-v1"
+    )
+    from_frame = bs.tl.ora(
+        pd.DataFrame({"gene": genes[:12]}), universe=genes, gene_sets=sets, resource_version="fixture-v1"
+    )
+    pd.testing.assert_frame_equal(from_list, legacy)
+    pd.testing.assert_frame_equal(from_series, legacy)
+    pd.testing.assert_frame_equal(from_frame, legacy)
+    assert from_list.attrs["bulkscope"]["selected_genes"] == legacy.attrs["bulkscope"]["selected_genes"]
+
+    adata_table = bs.tl.ora(a, gene_sets=sets, resource_version="fixture-v1", direction="up")
+    assert "ora" in a.uns["bulkscope"]
+    assert adata_table.set_index("Term").loc["top", "Count"] == 10
+
+    with pytest.raises(ValueError, match="universe is required"):
+        bs.tl.ora(genes[:12], gene_sets=sets, resource_version="fixture-v1")
+    with pytest.raises(TypeError, match="unexpected keyword argument 'direction'"):
+        bs.tl.ora(genes[:12], universe=genes, gene_sets=sets, resource_version="fixture-v1", direction="up")
+    with pytest.raises(TypeError, match="unexpected keyword argument 'universe'"):
+        bs.tl.ora(a, universe=genes, gene_sets=sets, resource_version="fixture-v1")
+
+
+def test_tl_gsea_dispatches_between_adata_and_ranked_table(de_adata):
+    a, genes = de_adata
+    sets = {"top": genes[:10], "mixed": genes[5:20]}
+    rank = bs.get.rank_genes(a)
+    legacy = bs.tl.gsea(rank, gene_sets=sets, resource_version="fixture-v1", seed=0, min_size=5)
+    from_series = bs.tl.gsea(rank, gene_sets=sets, resource_version="fixture-v1", seed=0, min_size=5)
+    from_frame = bs.tl.gsea(
+        rank.to_frame("statistic"), gene_sets=sets, resource_version="fixture-v1", seed=0, min_size=5
+    )
+    pd.testing.assert_frame_equal(from_series, legacy)
+    pd.testing.assert_frame_equal(from_frame, legacy)
+    table, profiles = bs.tl.gsea(
+        rank, gene_sets=sets, resource_version="fixture-v1", seed=0, min_size=5, return_profiles=True
+    )
+    assert table.set_index("Term").loc["top", "NES"] > 0
+    assert set(profiles) == {"set_0", "set_1"}
+
+    adata_table = bs.tl.gsea(
+        a,
+        gene_sets=sets,
+        resource_version="fixture-v1",
+        seed=42,
+        min_size=5,
+        max_size=50,
+        backend_options={"permutation_num": 50},
+    )
+    assert a.uns["bulkscope"]["gsea"]["parameters"]["seed"] == 42
+    assert adata_table.set_index("Term").loc["top", "NES"] > 0
+
+    with pytest.raises(TypeError, match="unexpected keyword argument 'return_profiles'"):
+        bs.tl.gsea(a, gene_sets=sets, resource_version="fixture-v1", return_profiles=True)
+    with pytest.raises(TypeError, match="unexpected keyword argument 'de_key'"):
+        bs.tl.gsea(rank, gene_sets=sets, resource_version="fixture-v1", de_key="other")
+
+
+def test_tl_score_gene_sets_dispatches_between_adata_and_expression_table(de_adata):
+    a, genes = de_adata
+    sets = {"top": genes[:10], "mixed": genes[5:20]}
+    expression = pd.DataFrame(a.X.T, index=a.var_names, columns=a.obs_names)
+    legacy = bs.tl.score_gene_sets(
+        expression, gene_sets=sets, method="ssgsea", resource_version="fixture-v1",
+        backend_options={"min_size": 5},
+    )
+    scores = bs.tl.score_gene_sets(
+        expression, gene_sets=sets, method="ssgsea", resource_version="fixture-v1",
+        backend_options={"min_size": 5},
+    )
+    pd.testing.assert_frame_equal(scores, legacy)
+    assert scores.attrs["bulkscope"]["method"] == "ssgsea"
+
+    out = bs.tl.score_gene_sets(
+        a,
+        gene_sets=sets,
+        resource_version="fixture-v1",
+        method="ssgsea",
+        layer=None,
+        input_type="log_expression",
+        backend_options={"min_size": 5},
+    )
+    assert out is a and "score_ssgsea" in a.obsm
+    np.testing.assert_allclose(a.obsm["score_ssgsea"].to_numpy(), scores.to_numpy(), atol=1e-8)
+
+    with pytest.raises(TypeError, match="layer and input_type are required"):
+        bs.tl.score_gene_sets(a, gene_sets=sets, method="ssgsea", resource_version="fixture-v1")
+    with pytest.raises(TypeError, match="unexpected keyword argument 'key_added'"):
+        bs.tl.score_gene_sets(expression, gene_sets=sets, resource_version="fixture-v1", key_added="x")
+
+
+def test_bulkscope_enrich_namespace_removed():
+    import importlib
+
+    assert not hasattr(bs, "enrich")
+    with pytest.raises(ModuleNotFoundError):
+        importlib.import_module("bulkscope.enrich")
+    from anndata import AnnData
+
+    for function in (bs.tl.ora, bs.tl.gsea, bs.tl.score_gene_sets):
+        assert object in function.registry and AnnData in function.registry

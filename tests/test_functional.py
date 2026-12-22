@@ -3,33 +3,33 @@ import pandas as pd
 import pytest
 from scipy.stats import hypergeom
 
-import mRNA as mr
+import bulkscope as bs
 
 
 @pytest.fixture
 def functional():
     pytest.importorskip("rpy2")
     pytest.importorskip("gseapy")
-    a = mr.datasets.toy_microarray()
-    m = mr.tl.fit(a, design="~condition", method="limma", input_type="log_expression", layer=None)
-    mr.tl.contrast(m, contrast=("condition", "treated", "control"))
+    a = bs.datasets.toy_microarray()
+    m = bs.tl.fit(a, design="~condition", method="limma", input_type="log_expression", layer=None)
+    bs.tl.contrast(m, contrast=("condition", "treated", "control"))
     return a
 
 
 @pytest.mark.integration
 def test_ora_uses_tested_background(functional, tmp_path):
     a = functional
-    table = mr.get.result(a)
+    table = bs.get.result(a)
     table.loc[100:, "status"] = "prefiltered"
-    a.uns["mRNA"]["de"]["table"] = table
+    a.uns["bulkscope"]["de"]["table"] = table
     sets = {"up": list(a.var_names[:15]), "outside": list(a.var_names[180:])}
-    result = mr.tl.ora(a, gene_sets=sets, resource_version="fixture-v1", direction="up")
-    params = a.uns["mRNA"]["ora"]["parameters"]
+    result = bs.tl.ora(a, gene_sets=sets, resource_version="fixture-v1", direction="up")
+    params = a.uns["bulkscope"]["ora"]["parameters"]
     assert len(params["background"]) == 100
     selected = set(params["selected_genes"])
     expected = hypergeom.sf(len(selected & set(sets["up"])) - 1, 100, 15, len(selected))
     np.testing.assert_allclose(result.loc[result.Term.eq("up"), "P-value"], expected, rtol=1e-12)
-    mr.io.write(a, tmp_path / "ora.h5ad")
+    bs.io.write(a, tmp_path / "ora.h5ad")
 
 
 @pytest.mark.integration
@@ -37,10 +37,10 @@ def test_gsea_direction_full_ranks_profiles_and_reproducibility(functional, tmp_
     a = functional
     sets = {"up": list(a.var_names[:15]), "down": list(a.var_names[15:30])}
     options = {"min_size": 5, "permutation_num": 50}
-    first = mr.tl.gsea(
+    first = bs.tl.gsea(
         a, gene_sets=sets, resource_version="fixture", seed=42, backend_options=options
     )
-    second = mr.tl.gsea(
+    second = bs.tl.gsea(
         a,
         gene_sets=sets,
         resource_version="fixture",
@@ -51,10 +51,10 @@ def test_gsea_direction_full_ranks_profiles_and_reproducibility(functional, tmp_
     pd.testing.assert_frame_equal(first, second)
     assert first.set_index("Term").loc["up", "NES"] > 0
     assert first.set_index("Term").loc["down", "NES"] < 0
-    assert len(a.uns["mRNA"]["gsea"]["parameters"]["ranked_gene_ids"]) == 200
+    assert len(a.uns["bulkscope"]["gsea"]["parameters"]["ranked_gene_ids"]) == 200
     assert (first.Lead_genes.str.len() > 0).all()
-    loaded = mr.io.read_h5ad(mr.io.write(a, tmp_path / "gsea.h5ad"))
-    assert len(loaded.uns["mRNA"]["gsea"]["profiles"]) == 2
+    loaded = bs.io.read_h5ad(bs.io.write(a, tmp_path / "gsea.h5ad"))
+    assert len(loaded.uns["bulkscope"]["gsea"]["profiles"]) == 2
 
 
 @pytest.mark.integration
@@ -63,7 +63,7 @@ def test_sample_scores_and_h5ad(functional, method, tmp_path):
     a = functional
     sets = {"up": list(a.var_names[:15]), "down": list(a.var_names[15:30])}
     original = a.X.copy()
-    mr.tl.score_gene_sets(
+    bs.tl.score_gene_sets(
         a,
         gene_sets=sets,
         resource_version="fixture",
@@ -79,7 +79,7 @@ def test_sample_scores_and_h5ad(functional, method, tmp_path):
         > scores.loc[a.obs.condition.eq("control"), "up"].mean()
     )
     np.testing.assert_array_equal(a.X, original)
-    mr.io.write(a, tmp_path / f"{method}.h5ad")
+    bs.io.write(a, tmp_path / f"{method}.h5ad")
 
 
 @pytest.mark.integration
@@ -94,11 +94,11 @@ def test_activity_signed_targets_and_source_preservation(functional, tmp_path):
         }
     )
     shape = a.shape
-    mr.tl.activity(a, net, resource_version="fixture", layer=None, input_type="log_expression")
+    bs.tl.activity(a, net, resource_version="fixture", layer=None, input_type="log_expression")
     scores = a.obsm["activity_ulm"]
     np.testing.assert_allclose(scores.positive, -scores.negative, atol=1e-6)
     assert a.shape == shape
-    mr.io.write(a, tmp_path / "activity.h5ad")
+    bs.io.write(a, tmp_path / "activity.h5ad")
 
 
 @pytest.mark.integration
@@ -106,18 +106,18 @@ def test_plots_report_and_mapping_validation(functional, tmp_path):
     plt = pytest.importorskip("matplotlib.pyplot")
     a = functional
     sets = {"up": list(a.var_names[:15])}
-    mr.tl.ora(a, gene_sets=sets, resource_version="fixture", direction="up")
-    mr.tl.gsea(
+    bs.tl.ora(a, gene_sets=sets, resource_version="fixture", direction="up")
+    bs.tl.gsea(
         a,
         gene_sets=sets,
         resource_version="fixture",
         backend_options={"min_size": 5, "permutation_num": 30},
     )
-    mr.pp.qc(a, layer=None, input_type="log_expression")
-    mr.tl.pca(a, layer=None, input_type="log_expression", n_components=2)
-    mr.tl.sample_correlation(a, layer=None, input_type="log_expression")
-    classic = mr.pl.gsea(a, term="up")
-    profile = a.uns["mRNA"]["gsea"]["profiles"]["set_0"]
+    bs.pp.qc(a, layer=None, input_type="log_expression")
+    bs.tl.pca(a, layer=None, input_type="log_expression", n_components=2)
+    bs.tl.sample_correlation(a, layer=None, input_type="log_expression")
+    classic = bs.pl.gsea(a, term="up")
+    profile = a.uns["bulkscope"]["gsea"]["profiles"]["set_0"]
     strip = classic.figure.axes[1]
     np.testing.assert_allclose(classic.lines[1].get_ydata(), profile["running_score"])
     np.testing.assert_array_equal(
@@ -125,37 +125,37 @@ def test_plots_report_and_mapping_validation(functional, tmp_path):
     )
     assert strip.get_xlabel() == "Gene rank"
     axes = [
-        mr.pl.volcano(a),
-        mr.pl.ma(a),
-        mr.pl.embedding(a, color="condition"),
-        mr.pl.heatmap(
+        bs.pl.volcano(a),
+        bs.pl.ma(a),
+        bs.pl.embedding(a, color="condition"),
+        bs.pl.heatmap(
             a, genes=list(a.var_names[:5]), layer=None, zscore=True, cluster_samples=True
         ),
-        mr.pl.correlation(a),
-        mr.pl.gene_expression(a, gene=a.var_names[0], groupby="condition", layer=None),
-        mr.pl.enrichment(a),
+        bs.pl.correlation(a),
+        bs.pl.gene_expression(a, gene=a.var_names[0], groupby="condition", layer=None),
+        bs.pl.enrichment(a),
         classic,
-        mr.pl.gsea_bubbleplot(a),
+        bs.pl.gsea_bubbleplot(a),
     ]
     for i, ax in enumerate(axes):
         ax.figure.savefig(tmp_path / f"plot_{i}.png")
         assert (tmp_path / f"plot_{i}.png").stat().st_size > 1000
         plt.close(ax.figure)
-    fig = mr.pl.qc(a)
+    fig = bs.pl.qc(a)
     fig.savefig(tmp_path / "qc.png")
     plt.close(fig)
-    path = mr.io.report(a, tmp_path / "report.html", title="<escaped title>")
+    path = bs.io.report(a, tmp_path / "report.html", title="<escaped title>")
     assert "&lt;escaped title&gt;" in path.read_text()
     assert (tmp_path / "report_tables" / "provenance.json").is_file()
     a.var["symbol"] = ["duplicate"] * a.n_vars
     with pytest.raises(ValueError, match="duplicate"):
-        mr.tl.gsea(a, gene_sets=sets, resource_version="fixture", gene_id_col="symbol")
+        bs.tl.gsea(a, gene_sets=sets, resource_version="fixture", gene_id_col="symbol")
 
 
 def test_gsea_dotplot_maps_nes_and_fdr_and_wraps_labels():
     plt = pytest.importorskip("matplotlib.pyplot")
-    adata = mr.datasets.toy_microarray()
-    adata.uns["mRNA"]["hallmark"] = {
+    adata = bs.datasets.toy_microarray()
+    adata.uns["bulkscope"]["hallmark"] = {
         "table": pd.DataFrame(
             {
                 "Term": ["HALLMARK_LONG_PATHWAY_NAME", "Short", "Another", "Excluded"],
@@ -164,7 +164,7 @@ def test_gsea_dotplot_maps_nes_and_fdr_and_wraps_labels():
             }
         )
     }
-    ax = mr.pl.gsea_dotplot(adata, key="hallmark", top_n=3, wrap_width=10)
+    ax = bs.pl.gsea_dotplot(adata, key="hallmark", top_n=3, wrap_width=10)
     points = ax.collections[0]
     np.testing.assert_allclose(points.get_offsets()[:, 0], [1.1, 1.7, -2.1])
     np.testing.assert_allclose(points.get_array(), [1, 2, 3])
@@ -181,8 +181,8 @@ def test_gsea_dotplot_maps_nes_and_fdr_and_wraps_labels():
 
 def test_gsea_bubbleplot_maps_p_value_and_leading_edge_count():
     plt = pytest.importorskip("matplotlib.pyplot")
-    adata = mr.datasets.toy_microarray()
-    adata.uns["mRNA"]["gsea"] = {
+    adata = bs.datasets.toy_microarray()
+    adata.uns["bulkscope"]["gsea"] = {
         "table": pd.DataFrame(
             {
                 "Term": ["Negative", "Positive", "Larger p", "Zero hits", "Invalid NES"],
@@ -194,7 +194,7 @@ def test_gsea_bubbleplot_maps_p_value_and_leading_edge_count():
             }
         )
     }
-    ax = mr.pl.gsea_bubbleplot(adata, top_n=3)
+    ax = bs.pl.gsea_bubbleplot(adata, top_n=3)
     points = ax.collections[0]
     np.testing.assert_allclose(points.get_offsets()[:, 0], [-2.5, 1.7, 1.9])
     np.testing.assert_allclose(points.get_array(), [0, 0, 0.02])
@@ -230,25 +230,25 @@ def test_named_enrichr_library(functional, monkeypatch, method, kwargs, key):
 
     monkeypatch.setattr(gseapy, "get_library", get_library)
     name = "KEGG_2019_Mouse"
-    run = getattr(mr.tl, method)
+    run = getattr(bs.tl, method)
     run(functional, gene_sets=name, organism="Mouse", **kwargs)
     assert len(calls) == 1
     assert calls[0][:2] == (name, "Mouse")
     assert calls[0][2] > 2000
 
-    online = functional.uns["mRNA"][key]["parameters"]
+    online = functional.uns["bulkscope"][key]["parameters"]
     assert online["resource_version"] == f"Enrichr:Mouse:{name}"
     assert online["enrichr_library"] == name
     assert online["enrichr_organism"] == "Mouse"
 
     run(functional, gene_sets=sets, resource_version="fixture", **kwargs)
-    local = functional.uns["mRNA"][key]["parameters"]
+    local = functional.uns["bulkscope"][key]["parameters"]
     assert local["resource_sha256"] == online["resource_sha256"]
     assert len(calls) == 1
 
 
 def test_gene_set_input_validation():
-    from mRNA._enrichment import read_gene_sets
+    from bulkscope._enrichment import read_gene_sets
 
     with pytest.raises(TypeError, match="iterable"):
         read_gene_sets({"bad": "one-string"})
@@ -258,11 +258,11 @@ def test_gene_set_input_validation():
 
 @pytest.mark.integration
 def test_empty_ora_is_serializable(functional, tmp_path):
-    table = mr.tl.ora(
+    table = bs.tl.ora(
         functional, gene_sets={"outside": ["not_in_expression"]}, resource_version="fixture"
     )
     assert table.empty
-    mr.io.write(functional, tmp_path / "empty.h5ad")
+    bs.io.write(functional, tmp_path / "empty.h5ad")
 
 
 def test_cluster_lineplot_preserves_saved_profiles_and_group_order(tmp_path):
@@ -274,18 +274,18 @@ def test_cluster_lineplot_preserves_saved_profiles_and_group_order(tmp_path):
         columns=["up1", "up2", "down1", "down2"],
     )
     obs = pd.DataFrame({"time": ["late", "early", "mid"] * 2}, index=samples)
-    a = mr.io.from_frames(expression, obs, input_type="log_expression")
+    a = bs.io.from_frames(expression, obs, input_type="log_expression")
     order = ["early", "mid", "late"]
-    assignments = mr.tl.cluster_genes(a, layer=None, groupby="time", order=order, n_clusters=2)
+    assignments = bs.tl.cluster_genes(a, layer=None, groupby="time", order=order, n_clusters=2)
     assert {frozenset(group.gene) for _, group in assignments.groupby("cluster")} == {
         frozenset(["up1", "up2"]),
         frozenset(["down1", "down2"]),
     }
     with pytest.raises(ValueError, match="every observed"):
-        mr.tl.cluster_genes(a, layer=None, groupby="time", order=["mid", "late"], n_clusters=2)
-    a = mr.io.read_h5ad(mr.io.write(a, tmp_path / "clusters.h5ad"))
-    lines = mr.pl.cluster(a, ncols=2)
-    matrix = a.uns["mRNA"]["gene_clusters"]["profiles"]
+        bs.tl.cluster_genes(a, layer=None, groupby="time", order=["mid", "late"], n_clusters=2)
+    a = bs.io.read_h5ad(bs.io.write(a, tmp_path / "clusters.h5ad"))
+    lines = bs.pl.cluster(a, ncols=2)
+    matrix = a.uns["bulkscope"]["gene_clusters"]["profiles"]
     means = expression.groupby(obs.time).mean().loc[order, assignments.gene].to_numpy().T
     np.testing.assert_allclose(
         matrix, (means - means.mean(axis=1, keepdims=True)) / means.std(axis=1, keepdims=True)
@@ -306,9 +306,9 @@ def test_complex_heatmap_keeps_clusters_and_aligns_median_panels():
         {"early": [1, 1.2, 5], "mid": [2, 2.1, 3], "late": [4, 4.1, 1]},
         index=["up1", "up2", "down"],
     ).T
-    a = mr.io.from_frames(expr, pd.DataFrame(index=expr.index), input_type="log_expression")
-    assignments = mr.tl.cluster_genes(a, layer=None, n_clusters=2, zscore=False)
-    fig = mr.pl.cluster_heatmap(a)
+    a = bs.io.from_frames(expr, pd.DataFrame(index=expr.index), input_type="log_expression")
+    assignments = bs.tl.cluster_genes(a, layer=None, n_clusters=2, zscore=False)
+    fig = bs.pl.cluster_heatmap(a)
     fig.canvas.draw()
 
     # The connector panel carries one inset median and one connector per saved group.
@@ -323,7 +323,7 @@ def test_complex_heatmap_keeps_clusters_and_aligns_median_panels():
         text.get_text() for ax in fig.axes for text in ax.texts if text.get_text() in expr.index
     }
     assert stage_labels == set(expr.index)
-    standalone = mr.pl.cluster_heatmap(a, show_trend=False)
+    standalone = bs.pl.cluster_heatmap(a, show_trend=False)
     standalone.canvas.draw()
     assert not any(len(ax.child_axes) == 2 for ax in standalone.axes)
     plt.close(fig)
@@ -350,24 +350,24 @@ def test_r_gene_clustering_partitions_and_provenance(method, tmp_path):
         },
         index=["early", "mid1", "mid2", "late"],
     )
-    a = mr.io.from_frames(
+    a = bs.io.from_frames(
         expression, pd.DataFrame(index=expression.index), input_type="log_expression"
     )
     opts = {"m": 1.5} if method == "mfuzz" else {}
     ro.r["set.seed"](123)
     initial_rng = np.array(ro.globalenv[".Random.seed"], dtype=int)
-    first = mr.tl.cluster_genes(a, layer=None, method=method, n_clusters=2, seed=42, **opts)
+    first = bs.tl.cluster_genes(a, layer=None, method=method, n_clusters=2, seed=42, **opts)
     np.testing.assert_array_equal(ro.globalenv[".Random.seed"], initial_rng)
-    repeated = mr.tl.cluster_genes(a, layer=None, method=method, n_clusters=2, seed=42, **opts)
+    repeated = bs.tl.cluster_genes(a, layer=None, method=method, n_clusters=2, seed=42, **opts)
     pd.testing.assert_frame_equal(first, repeated)
     assert {frozenset(group.gene) for _, group in first.groupby("cluster")} == {
         frozenset(["up1", "up2", "up3"]),
         frozenset(["down1", "down2", "down3"]),
     }
 
-    a = mr.io.read_h5ad(mr.io.write(a, tmp_path / f"{method}.h5ad"))
-    result = mr.get.result(a, "gene_clusters")
-    entry = a.uns["mRNA"]["gene_clusters"]
+    a = bs.io.read_h5ad(bs.io.write(a, tmp_path / f"{method}.h5ad"))
+    result = bs.get.result(a, "gene_clusters")
+    entry = a.uns["bulkscope"]["gene_clusters"]
     assert entry["backend"] == "rpy2"
     assert entry["parameters"]["method"] == method
     if method == "mfuzz":
@@ -378,14 +378,14 @@ def test_r_gene_clustering_partitions_and_provenance(method, tmp_path):
         np.testing.assert_allclose(weights.sum(axis=1), 1)
         np.testing.assert_allclose(weights.max(axis=1), result.membership)
         np.testing.assert_array_equal(weights.to_numpy().argmax(axis=1) + 1, result.cluster)
-        mr.tl.cluster_genes(a, layer=None, method="mfuzz", n_clusters=2, seed=42, key_added="auto")
-        assert a.uns["mRNA"]["auto"]["parameters"]["m"] > 1
-        single = mr.tl.cluster_genes(
+        bs.tl.cluster_genes(a, layer=None, method="mfuzz", n_clusters=2, seed=42, key_added="auto")
+        assert a.uns["bulkscope"]["auto"]["parameters"]["m"] > 1
+        single = bs.tl.cluster_genes(
             a, layer=None, method="mfuzz", n_clusters=1, m=1.5, key_added="single"
         )
         assert single.cluster.eq(1).all()
         assert single.membership.eq(1).all()
 
-    fig = mr.pl.cluster(a)
+    fig = bs.pl.cluster(a)
     fig.canvas.draw()
     plt.close(fig)

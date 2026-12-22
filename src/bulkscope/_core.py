@@ -18,7 +18,7 @@ def dependency(module, extra):
     except ModuleNotFoundError as exc:
         if exc.name != module.split(".")[0]:
             raise
-        raise ImportError(f"Install mRNA[{extra}] to use {module}.") from exc
+        raise ImportError(f"Install bulkscope[{extra}] to use {module}.") from exc
 
 
 def require_adata(adata):
@@ -40,6 +40,8 @@ def matrix(adata, layer=None, *, input_type=None):
     require_adata(adata)
     if layer is not None and layer not in adata.layers:
         raise KeyError(f"Expression layer {layer!r} is missing.")
+    if adata.uns.get("bulkscope", {}).get("modality") in {"protein", "metabolite"}:
+        raise ValueError("Use bulkscope.multi for continuous abundances, not RNA matrix methods")
     m = adata.X if layer is None else adata.layers[layer]
     if m is None or len(m.shape) != 2:
         raise ValueError("A two-dimensional expression matrix is required.")
@@ -49,7 +51,7 @@ def matrix(adata, layer=None, *, input_type=None):
     if input_type is not None:
         if input_type not in INPUT_TYPES:
             raise ValueError(f"Unsupported input_type: {input_type!r}.")
-        known = adata.uns.get("mRNA", {}).get("representations", {}).get(layer or "X")
+        known = adata.uns.get("bulkscope", {}).get("representations", {}).get(layer or "X")
         if known is not None and known != input_type:
             raise ValueError(f"Stored representation {known!r} conflicts with {input_type!r}.")
         if input_type in NONNEGATIVE and (values < 0).any():
@@ -88,7 +90,7 @@ def jsonable(value):
     return str(value)
 
 
-def record(adata, key, params, *, backend="mRNA", table=None):
+def record(adata, key, params, *, backend="bulkscope", table=None):
     from . import __version__
 
     if not isinstance(key, str) or not key or "/" in key or key == "representations":
@@ -96,7 +98,7 @@ def record(adata, key, params, *, backend="mRNA", table=None):
             "Use a nonempty result key without slashes or the reserved name representations."
         )
     try:
-        backend_version = __version__ if backend == "mRNA" else version(backend)
+        backend_version = __version__ if backend == "bulkscope" else version(backend)
     except PackageNotFoundError:
         backend_version = "unknown"
     entry = {
@@ -107,7 +109,7 @@ def record(adata, key, params, *, backend="mRNA", table=None):
     }
     if table is not None:
         entry["table"] = table.copy()
-    adata.uns.setdefault("mRNA", {})[key] = entry
+    adata.uns.setdefault("bulkscope", {})[key] = entry
 
 
 def store_layer(adata, key, values, representation, params, *, set_X=False):
@@ -118,7 +120,7 @@ def store_layer(adata, key, values, representation, params, *, set_X=False):
     if key == "counts":
         raise ValueError("Derived expression must not overwrite the original counts layer.")
     adata.layers[key] = values
-    reps = adata.uns.setdefault("mRNA", {}).setdefault("representations", {})
+    reps = adata.uns.setdefault("bulkscope", {}).setdefault("representations", {})
     reps[key] = representation
     if set_X:
         adata.X = values.copy()

@@ -5,9 +5,12 @@ from pathlib import Path
 
 import pytest
 
-spec = importlib.util.spec_from_file_location(
-    "release", Path(__file__).resolve().parents[1] / "scripts/release.py"
-)
+# The private publishing helper is excluded by the repository's .gitignore.
+helper = Path(__file__).resolve().parents[1] / "scripts/release.py"
+if not helper.exists():
+    pytest.skip("Local scripts/release.py is absent", allow_module_level=True)
+
+spec = importlib.util.spec_from_file_location("release", helper)
 release = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(release)
 

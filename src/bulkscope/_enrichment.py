@@ -1,9 +1,9 @@
 """AnnData adapters for the framework-agnostic enrichment core.
 
-``tl.ora``, ``tl.gsea``, and ``tl.score_gene_sets`` only derive AnnData
-context (DE tables, mapped IDs, layers) and record provenance; the numerical
-work and table schema live in ``_enrich_core`` so other packages can call the
-same implementation through ``mr.enrich``.
+These adapters only derive AnnData context (DE tables, mapped IDs, layers) and
+record provenance; the numerical work and table schema live in ``_enrich_core``
+so other packages can call the same implementation through the table branch of
+``bs.tl.ora`` / ``bs.tl.gsea`` / ``bs.tl.score_gene_sets``.
 """
 
 import hashlib
@@ -18,6 +18,10 @@ from ._enrich_core import read_gene_sets as read_gene_sets
 
 def _gene_ids(adata, genes, gene_id_col):
     if gene_id_col is None:
+        if adata.uns.get("bulkscope", {}).get("modality", "rna") != "rna":
+            raise ValueError(
+                "Non-gene assays require an explicit gene_id_col or matched feature sets"
+            )
         return pd.Series(list(genes), index=genes, dtype=str)
     if gene_id_col not in adata.var:
         raise KeyError(f"Gene annotation {gene_id_col!r} is missing.")
@@ -136,7 +140,7 @@ def gsea(
         backend="gseapy",
         table=table,
     )
-    adata.uns["mRNA"][key_added]["profiles"] = profiles
+    adata.uns["bulkscope"][key_added]["profiles"] = profiles
     return table
 
 

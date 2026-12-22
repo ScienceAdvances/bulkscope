@@ -1,9 +1,10 @@
-"""Framework-agnostic enrichment for pandas inputs.
+"""Internal table-only enrichment implementations used by ``bulkscope.tl``.
 
-This namespace is the cross-package entry point: cellscope and perturbscope
-hand over gene lists or ranked Series and receive tidy DataFrames without
-building an AnnData object. ``table.attrs['mRNA']`` keeps the resolved
-resource version, hash, background, and backend options.
+Not a public namespace: call ``bs.tl.ora`` / ``bs.tl.gsea`` /
+``bs.tl.score_gene_sets`` instead, which dispatch on the type of their first
+argument (``AnnData`` vs gene list / Series / DataFrame). Gene lists or ranked
+Series go in, tidy DataFrames come out, with ``table.attrs['bulkscope']``
+holding the resolved resource version, hash, background, and backend options.
 """
 
 from sys import maxsize
@@ -40,7 +41,7 @@ def ora(
         min_size=min_size,
         max_size=max_size,
     )
-    table.attrs["mRNA"] = params
+    table.attrs["bulkscope"] = params
     return table
 
 
@@ -74,7 +75,7 @@ def gsea(
         max_size=max_size,
         backend_options=backend_options,
     )
-    table.attrs["mRNA"] = params
+    table.attrs["bulkscope"] = params
     if return_profiles:
         return table, profiles
     return table
@@ -93,7 +94,7 @@ def score(
     """Score a genes x samples DataFrame with ssGSEA or GSVA.
 
     Returns a samples x terms DataFrame of scores with parameters in
-    ``scores.attrs['mRNA']``. Normalize expression before scoring.
+    ``scores.attrs['bulkscope']``. Normalize expression before scoring.
     """
     scores, params = score_from_expression(
         expression,
@@ -104,5 +105,5 @@ def score(
         seed=seed,
         backend_options=backend_options,
     )
-    scores.attrs["mRNA"] = params
+    scores.attrs["bulkscope"] = params
     return scores

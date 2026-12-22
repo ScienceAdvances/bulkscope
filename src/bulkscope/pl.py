@@ -34,7 +34,9 @@ def _style_colorbar(colorbar):
     theme = get_theme()
     colorbar.ax.tick_params(labelsize=theme["tick_size"], colors=theme["muted_color"], width=0.7)
     colorbar.outline.set_visible(False)
-    colorbar.set_label(colorbar.ax.get_ylabel(), color=theme["text_color"], fontsize=theme["label_size"])
+    colorbar.set_label(
+        colorbar.ax.get_ylabel(), color=theme["text_color"], fontsize=theme["label_size"]
+    )
     return colorbar
 
 
@@ -152,7 +154,12 @@ def embedding(adata, *, basis="X_pca", color=None, components=(0, 1), ax=None):
     ax = _axes(ax, figsize=(5.4, 4.4))
     point_kwargs = {"s": 32, "alpha": 0.88, "edgecolors": "white", "linewidths": 0.45}
     if color is None:
-        ax.scatter(coords[:, components[0]], coords[:, components[1]], color=theme["palette"][0], **point_kwargs)
+        ax.scatter(
+            coords[:, components[0]],
+            coords[:, components[1]],
+            color=theme["palette"][0],
+            **point_kwargs,
+        )
     elif pd.api.types.is_numeric_dtype(adata.obs[color]):
         points = ax.scatter(
             coords[:, components[0]],
@@ -219,14 +226,16 @@ def heatmap(adata, *, genes, layer, zscore=False, cluster_samples=False, ax=None
     ax.set_yticks(np.arange(-0.5, len(table.columns), 1), minor=True)
     ax.grid(which="minor", color="white", linewidth=0.5, alpha=0.7)
     ax.tick_params(which="minor", length=0)
-    colorbar = ax.figure.colorbar(image, ax=ax, label="Gene z-score" if zscore else layer, shrink=0.9, pad=0.02)
+    colorbar = ax.figure.colorbar(
+        image, ax=ax, label="Gene z-score" if zscore else layer, shrink=0.9, pad=0.02
+    )
     _style_colorbar(colorbar)
     return ax
 
 
 def _cluster_profiles(adata, key):
     groups = result(adata, key)
-    entry = adata.uns["mRNA"][key]
+    entry = adata.uns["bulkscope"][key]
     params = entry["parameters"]
     labels = params["profile_labels"]
     label = "Gene z-score" if params["zscore"] else "Expression"
@@ -492,7 +501,7 @@ def qc(adata):
     plt = dependency("matplotlib.pyplot", "plot")
     theme = get_theme()
     fig, axes = plt.subplots(1, 2, figsize=(9, 3.5), layout="constrained")
-    input_type = adata.uns["mRNA"]["qc"]["parameters"]["input_type"]
+    input_type = adata.uns["bulkscope"]["qc"]["parameters"]["input_type"]
     if input_type in {"counts", "estimated_counts"}:
         columns, labels = ("total_counts", "n_genes_detected"), ("Library size", "Detected genes")
     else:
@@ -725,9 +734,9 @@ def gene_expression(
 
 def _enrichment_table(source, key):
     if isinstance(source, pd.DataFrame):
-        return source.copy(), dict(getattr(source, "attrs", {}).get("mRNA", {}) or {})
+        return source.copy(), dict(getattr(source, "attrs", {}).get("bulkscope", {}) or {})
     table = result(source, key)
-    entry = source.uns.get("mRNA", {}).get(key, {})
+    entry = source.uns.get("bulkscope", {}).get(key, {})
     return table, dict(entry.get("parameters", {}) or {})
 
 
@@ -756,7 +765,7 @@ def enrichment(source, *, key="ora", top_n=15, kind="dot", wrap_width=35, ax=Non
     """Enrichplot-style dot or bar plot for ORA results.
 
     ``source`` is an AnnData with recorded results or a DataFrame returned by
-    ``mr.enrich.ora`` / ``mr.tl.ora``. Dot plots put GeneRatio on x, terms on y,
+    ``bs.tl.ora``. Dot plots put GeneRatio on x, terms on y,
     gene count on dot area, and -log10 adjusted p-value on colour; tables
     without GeneRatio/Count fall back to -log10 p on x. Bar plots show
     -log10 adjusted p-values, coloured by significance, with gene counts at the
@@ -875,7 +884,9 @@ def enrichment(source, *, key="ora", top_n=15, kind="dot", wrap_width=35, ax=Non
             )
         span = float(x.max() - x.min())
         ax.set_xlim(
-            left=min(0.0, float(x.min())) if float(x.min()) >= 0 else float(x.min()) - 0.05 * (span or 1),
+            left=min(0.0, float(x.min()))
+            if float(x.min()) >= 0
+            else float(x.min()) - 0.05 * (span or 1),
             right=float(x.max()) + (0.18 * span if span else abs(float(x.max()) or 1.0) * 0.12),
         )
     else:
@@ -948,7 +959,7 @@ def gsea_dotplot(adata, *, key="gsea", top_n=15, wrap_width=35, ax=None):
     """
     if top_n < 1 or (wrap_width is not None and wrap_width < 1):
         raise ValueError("Use top_n >= 1 and wrap_width >= 1 or None.")
-    table = result(adata, key)
+    table = adata if isinstance(adata, pd.DataFrame) else result(adata, key)
     columns = ["Term", "NES", "FDR q-val"]
     if not set(columns).issubset(table.columns):
         raise ValueError("GSEA dot plots require Term, NES, and FDR q-val columns.")
@@ -984,7 +995,9 @@ def gsea_dotplot(adata, *, key="gsea", top_n=15, wrap_width=35, ax=None):
     )
     ax.set_yticks(y, _gsea_labels(table.Term, wrap_width))
     ax.set_ylim(-0.65, len(table) - 0.35)
-    colorbar = ax.figure.colorbar(points, ax=ax, label="−log10(FDR q-value)", pad=0.02, fraction=0.045)
+    colorbar = ax.figure.colorbar(
+        points, ax=ax, label="−log10(FDR q-value)", pad=0.02, fraction=0.045
+    )
     if fdr.eq(0).any():
         ticks = sorted({tick for tick in colorbar.get_ticks() if score.min() <= tick < zero_level})
         if fdr.gt(0).any() and not ticks:
@@ -1007,7 +1020,7 @@ def gsea_bubbleplot(adata, *, key="gsea", top_n=15, wrap_width=32, ax=None):
     """
     if top_n < 1 or (wrap_width is not None and wrap_width < 1):
         raise ValueError("Use top_n >= 1 and wrap_width >= 1 or None.")
-    table = result(adata, key)
+    table = adata if isinstance(adata, pd.DataFrame) else result(adata, key)
     if not {"Term", "NES", "NOM p-val"}.issubset(table):
         raise ValueError("GSEA bubble plots require Term, NES, and NOM p-val columns.")
     if not {"Tag %", "Lead_genes"}.intersection(table):
@@ -1105,14 +1118,21 @@ def gsea_bubbleplot(adata, *, key="gsea", top_n=15, wrap_width=32, ax=None):
     return ax
 
 
-def gsea(adata, *, term, key="gsea", ax=None):
+def gsea(adata, *, term, key="gsea", profiles=None, ax=None):
     """Plot the running enrichment score over a separate hit and rank strip.
 
     When the matching GSEA result row is recorded, NES, nominal p-value, and
     FDR are printed in the panel and the peak of the running score is marked
     with the sign-matched accent colour.
     """
-    profiles = adata.uns["mRNA"][key]["profiles"]
+    if isinstance(adata, pd.DataFrame):
+        table = adata
+        if not profiles:
+            raise ValueError("Supply profiles with a GSEA table.")
+    else:
+        entry = adata.uns["bulkscope"][key]
+        profiles = entry["profiles"]
+        table = entry.get("table")
     profile = next((x for x in profiles.values() if x["term"] == term), None)
     if profile is None:
         raise KeyError(f"No enrichment profile for {term!r}.")
@@ -1138,12 +1158,19 @@ def gsea(adata, *, term, key="gsea", ax=None):
     accent = theme["up_color"] if values[peak] >= 0 else theme["down_color"]
     ax.axhline(0, color="#8A939C", lw=0.9, ls=(0, (4, 3)))
     ax.plot(ranks, values, color=accent, lw=1.7, solid_capstyle="round")
-    ax.scatter([ranks[peak]], [values[peak]], s=22, color=accent, edgecolors="white", linewidths=0.6, zorder=4)
+    ax.scatter(
+        [ranks[peak]],
+        [values[peak]],
+        s=22,
+        color=accent,
+        edgecolors="white",
+        linewidths=0.6,
+        zorder=4,
+    )
     ax.set(ylabel="Running enrichment score", title=str(term))
     ax.tick_params(axis="x", which="both", bottom=False, labelbottom=False)
     ax.spines[["top", "right"]].set_visible(False)
     ax.margins(y=0.16)
-    table = adata.uns["mRNA"][key].get("table")
     if isinstance(table, pd.DataFrame) and {"Term", "NES"}.issubset(table.columns):
         matched = table.loc[table["Term"].astype(str).eq(str(term))]
         if not matched.empty:
@@ -1190,11 +1217,11 @@ def gsea(adata, *, term, key="gsea", ax=None):
     return ax
 
 
-def gsea_ridge(source, *, key="gsea", terms=None, top_n=12, wrap_width=35, ax=None):
+def gsea_ridge(source, *, key="gsea", profiles=None, terms=None, top_n=12, wrap_width=35, ax=None):
     """Ridge density plot of running enrichment scores for top GSEA terms.
 
-    ``source`` is an AnnData with recorded GSEA profiles or a profiles mapping
-    as stored in ``uns['mRNA'][key]['profiles']``. Terms are chosen by
+    ``source`` accepts a DataFrame with profiles=, AnnData, or a profiles mapping
+    as stored in ``uns['bulkscope'][key]['profiles']``. Terms are chosen by
     ``terms`` (kept in the supplied order) or by smallest FDR, breaking ties by
     absolute NES. Each ridge is the Gaussian kernel density of that term's
     running enrichment score trajectory, coloured by the sign of its NES when
@@ -1207,9 +1234,9 @@ def gsea_ridge(source, *, key="gsea", terms=None, top_n=12, wrap_width=35, ax=No
     table = None
     if isinstance(source, pd.DataFrame):
         table = source
-    elif hasattr(source, "uns") and "profiles" in source.uns.get("mRNA", {}).get(key, {}):
-        profiles = source.uns["mRNA"][key]["profiles"]
-        recorded = source.uns["mRNA"][key].get("table")
+    elif hasattr(source, "uns") and "profiles" in source.uns.get("bulkscope", {}).get(key, {}):
+        profiles = source.uns["bulkscope"][key]["profiles"]
+        recorded = source.uns["bulkscope"][key].get("table")
         table = recorded if isinstance(recorded, pd.DataFrame) else None
     else:
         profiles = source
@@ -1218,7 +1245,9 @@ def gsea_ridge(source, *, key="gsea", terms=None, top_n=12, wrap_width=35, ax=No
     by_term = {str(profile["term"]): profile for profile in profiles.values()}
     nes_by_term = {}
     if table is not None and {"Term", "NES"}.issubset(table.columns):
-        for term, nes in zip(table["Term"].astype(str), pd.to_numeric(table["NES"], errors="coerce"), strict=True):
+        for term, nes in zip(
+            table["Term"].astype(str), pd.to_numeric(table["NES"], errors="coerce"), strict=True
+        ):
             nes_by_term[term] = float(nes)
     if terms is not None:
         selected = [str(term) for term in terms]
@@ -1228,7 +1257,9 @@ def gsea_ridge(source, *, key="gsea", terms=None, top_n=12, wrap_width=35, ax=No
     else:
         candidates = [term for term in by_term if term in nes_by_term]
         if table is not None and candidates:
-            fdr = pd.to_numeric(table.set_index(table["Term"].astype(str))["FDR q-val"], errors="coerce")
+            fdr = pd.to_numeric(
+                table.set_index(table["Term"].astype(str))["FDR q-val"], errors="coerce"
+            )
             ordered = sorted(
                 candidates,
                 key=lambda term: (
@@ -1266,7 +1297,9 @@ def gsea_ridge(source, *, key="gsea", terms=None, top_n=12, wrap_width=35, ax=No
         color = theme["up_color"] if nes_by_term.get(term, 0.0) >= 0 else theme["down_color"]
         positive_used |= color == theme["up_color"]
         negative_used |= color == theme["down_color"]
-        ax.fill_between(grid, position, position + scaled, color=color, alpha=0.55, linewidth=0, zorder=2)
+        ax.fill_between(
+            grid, position, position + scaled, color=color, alpha=0.55, linewidth=0, zorder=2
+        )
         ax.plot(grid, position + scaled, color=color, lw=0.9, zorder=3)
         ax.axhline(position, color=theme["axis_color"], lw=0.55, zorder=1)
     labels = _gsea_labels(pd.Series(selected), wrap_width)
@@ -1278,9 +1311,17 @@ def gsea_ridge(source, *, key="gsea", terms=None, top_n=12, wrap_width=35, ax=No
         patches = dependency("matplotlib.patches", "plot")
         handles = []
         if positive_used:
-            handles.append(patches.Patch(facecolor=theme["up_color"], alpha=0.6, edgecolor="none", label="Positive NES"))
+            handles.append(
+                patches.Patch(
+                    facecolor=theme["up_color"], alpha=0.6, edgecolor="none", label="Positive NES"
+                )
+            )
         if negative_used:
-            handles.append(patches.Patch(facecolor=theme["down_color"], alpha=0.6, edgecolor="none", label="Negative NES"))
+            handles.append(
+                patches.Patch(
+                    facecolor=theme["down_color"], alpha=0.6, edgecolor="none", label="Negative NES"
+                )
+            )
         ax.legend(handles=handles, frameon=False, loc="lower right", fontsize=theme["tick_size"])
     apply_axes_style(ax, grid=False, despine=False)
     ax.spines[["top", "right", "left"]].set_visible(False)

@@ -1,8 +1,9 @@
 """Framework-agnostic enrichment core for pandas inputs.
 
-Shared by mRNA's AnnData adapters and by cellscope / perturbscope through
-``mr.enrich``. Functions return plain DataFrames and parameter dictionaries so
-callers own storage and provenance.
+Shared by bulkscope's AnnData adapters and by cellscope / perturbation through
+``bs.tl.ora`` / ``bs.tl.gsea`` / ``bs.tl.score_gene_sets``. Functions return
+plain DataFrames and parameter dictionaries so callers own storage and
+provenance.
 """
 
 import hashlib

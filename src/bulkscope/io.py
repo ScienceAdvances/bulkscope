@@ -41,7 +41,7 @@ def from_frames(expression, metadata=None, annotation=None, *, input_type):
             raise ValueError("Count matrices must not contain empty libraries.")
         adata.layers["counts"] = adata.X.copy()
         reps["counts"] = "counts"
-    adata.uns["mRNA"] = {"representations": reps}
+    adata.uns["bulkscope"] = {"representations": reps}
     record(adata, "input", {"input_type": input_type, "orientation": "samples_by_genes"})
     return adata
 
@@ -116,7 +116,7 @@ def read_quantifications(paths, metadata=None, *, source="salmon"):
     )
     for key, values in matrices.items():
         adata.layers[key] = np.asarray(values)
-    adata.uns["mRNA"]["representations"].update(estimated_counts="estimated_counts", tpm="tpm")
+    adata.uns["bulkscope"]["representations"].update(estimated_counts="estimated_counts", tpm="tpm")
     record(
         adata,
         "quantifier",
@@ -138,7 +138,7 @@ def export_results(adata, outdir, *, keys=None):
     require_adata(adata)
     outdir = Path(outdir)
     outdir.mkdir(parents=True, exist_ok=True)
-    entries = adata.uns.get("mRNA", {})
+    entries = adata.uns.get("bulkscope", {})
     chosen = (
         list(keys)
         if keys is not None
@@ -175,7 +175,7 @@ def report(adata, path, *, keys=None, title="Bulk transcriptomics report"):
         f"<p>{adata.n_obs} biological sample profiles; {adata.n_vars} genes.</p>",
     ]
     for key, csv_path in exported.items():
-        table = adata.uns["mRNA"][key]["table"]
+        table = adata.uns["bulkscope"][key]["table"]
         sections.append(
             f"<h2>{html.escape(key)}</h2><p><a href='{html.escape(csv_path.relative_to(path.parent.resolve()).as_posix())}'>Download full table</a></p>"
         )

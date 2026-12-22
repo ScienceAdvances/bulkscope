@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-import mRNA as mr
+import bulkscope as bs
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -25,11 +25,11 @@ def test_limma_against_r_reference(kind, input_type, layer):
         FIXTURES / ("microarray.csv" if kind == "microarray" else "counts.csv"), index_col=0
     )
     obs = pd.read_csv(FIXTURES / "metadata.csv", index_col=0)
-    a = mr.io.from_frames(expr, obs, input_type=input_type)
-    model = mr.tl.fit(
+    a = bs.io.from_frames(expr, obs, input_type=input_type)
+    model = bs.tl.fit(
         a, design="~batch+condition", method="limma", input_type=input_type, layer=layer
     )
-    table = mr.tl.contrast(model, contrast=("condition", "treated", "control")).set_index("gene")
+    table = bs.tl.contrast(model, contrast=("condition", "treated", "control")).set_index("gene")
     ref = pd.read_csv(FIXTURES / f"limma_{kind}_reference.csv").set_index("gene").loc[table.index]
     for col, reference in [
         ("log2_fold_change", "logFC"),
@@ -44,9 +44,9 @@ def test_edge_ql_against_r_reference():
     pytest.importorskip("edgepython")
     expr = pd.read_csv(FIXTURES / "counts.csv", index_col=0)
     obs = pd.read_csv(FIXTURES / "metadata.csv", index_col=0)
-    a = mr.io.from_frames(expr, obs, input_type="counts")
-    model = mr.tl.fit(a, design="~batch+condition", method="edgepython")
-    table = mr.tl.contrast(model, contrast=("condition", "treated", "control")).set_index("gene")
+    a = bs.io.from_frames(expr, obs, input_type="counts")
+    model = bs.tl.fit(a, design="~batch+condition", method="edgepython")
+    table = bs.tl.contrast(model, contrast=("condition", "treated", "control")).set_index("gene")
     ref = pd.read_csv(FIXTURES / "edge_ql_reference.csv").set_index("gene").loc[table.index]
     # Documented observed QL differences; do not claim bitwise equivalence.
     np.testing.assert_allclose(table.log2_fold_change, ref.logFC, rtol=0, atol=1e-4)

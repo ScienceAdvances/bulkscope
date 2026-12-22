@@ -1,6 +1,6 @@
-mRNA is distributed under the Apache License, Version 2.0.
+bulkscope is distributed under the Apache License, Version 2.0.
 
-The human and mouse annotation tables under src/mRNA/_data were supplied by
+The human and mouse annotation tables under src/bulkscope/_data were supplied by
 the X503 project as h38_gene_info_v50.csv.gz and m39_gene_info_v39.csv.gz.
 The files have no accompanying gene-length derivation documentation.
 Users may supply their own versioned references.

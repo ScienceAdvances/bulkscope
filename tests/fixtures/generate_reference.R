@@ -1,5 +1,5 @@
 # Independent references using the upstream versions ported by the Python tools.
-# R_LIBS_USER=/tmp/mRNA-r-library Rscript tests/fixtures/generate_reference.R tests/fixtures
+# R_LIBS_USER=/tmp/bulkscope-r-library Rscript tests/fixtures/generate_reference.R tests/fixtures
 library(limma)
 library(edgeR)
 args <- commandArgs(trailingOnly=TRUE)

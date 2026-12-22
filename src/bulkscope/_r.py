@@ -13,7 +13,7 @@ def runtime(*, method, extra):
             from rpy2 import robjects as ro
         except (ImportError, OSError, ValueError) as exc:
             raise ImportError(
-                f"{method} requires mRNA[{extra}] and a working R installation. "
+                f"{method} requires bulkscope[{extra}] and a working R installation. "
                 "Set R_HOME before importing rpy2 to select R."
             ) from exc
 

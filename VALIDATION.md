@@ -12,7 +12,7 @@ on Python 3.12, 3.13, and 3.14.
 
 The initial validation ran the same test suite in each complete environment,
 including the independent R reference checks. A separate core-only installation of the built
-wheel verifies that optional engines are not required for importing mRNA via `import mRNA as mr`,
+wheel verifies that optional engines are not required for importing bulkscope via `import bulkscope as bs`,
 preprocessing, annotation, and persistence.
 
 The suite tests independent expected unit-conversion values, original library
@@ -73,9 +73,9 @@ within a relative tolerance of 1e-10.
 
 The new test files contribute 53 passing tests: 31 for pairwise statistics,
 significance annotations and box plots; 5 for the framework-agnostic
-`mr.enrich` core and AnnData adapters; 6 for the theme system and plot styling;
+`bs.tl` singledispatch (`ora`, `gsea`, `score_gene_sets`) across AnnData and table inputs; 6 for the theme system and plot styling;
 and 11 for decoupler resources, activity methods, consensus, differential
-activity, and network caching. The full mRNA suite in the Python 3.12.16
+activity, and network caching. The full bulkscope suite in the Python 3.12.16
 environment (NumPy 2.5.4, pandas 3.1.1, SciPy 1.18.1, AnnData 0.13.4,
 matplotlib 3.11.2, GSEApy 1.3.2, decoupler 2.3.1) is **90 passed, 24 skipped**;
 the skipped tests are optional R/edgePython/cluster backends not installed in
@@ -90,9 +90,9 @@ loader so no online resource is required by the test suite. Enrichment tests
 use GSEApy `enrich`, `prerank`, `ssgsea`, and `gsva` on deterministic fixtures;
 online Enrichr retrieval remains covered by the existing functional tests.
 
-`cellscope` and `perturbscope` bridge tests run against the local mRNA source:
-cellscope's 6 new tests and perturbscope's 6 new tests pass, and the existing
-perturbscope suite remains at **32 passed, 2 skipped** (optional native
+`cellscope` and `perturbation` bridge tests run against the local bulkscope source:
+cellscope's 6 new tests and perturbation's 6 new tests pass, and the existing
+perturbation suite remains at **32 passed, 2 skipped** (optional native
 CellOracle/scTenifoldpy backends absent). In cellscope, the new enrichment,
 RNA-method, differential, and plot-output test files give **49 passed, 27
 skipped**; two existing tests require optional `edgepython` and `leidenalg`

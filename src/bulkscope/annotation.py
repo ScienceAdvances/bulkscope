@@ -46,7 +46,7 @@ def _load_reference(species, *, release="latest"):
     bundled_release, filename = _BUNDLED_REFERENCES[species]
     if release not in ("latest", bundled_release):
         raise ValueError(f"The bundled {species} reference is {bundled_release}.")
-    with files("mRNA._data").joinpath(filename).open("rb") as handle:
+    with files("bulkscope._data").joinpath(filename).open("rb") as handle:
         table = _normalize_gene_info(pd.read_csv(handle, compression="gzip", dtype={"Chr": str}))
     table.attrs["provenance"] = {
         "species": species,
@@ -188,6 +188,6 @@ def aggregate_transcripts(
     counts = m @ assignment
     out = AnnData(X=counts, obs=adata.obs.copy(), var=pd.DataFrame(index=genes))
     out.layers[input_type] = counts.copy()
-    out.uns["mRNA"] = {"representations": {"X": input_type, input_type: input_type}}
+    out.uns["bulkscope"] = {"representations": {"X": input_type, input_type: input_type}}
     record(out, "aggregate_transcripts", {"source_layer": layer}, table=refs.reset_index())
     return out

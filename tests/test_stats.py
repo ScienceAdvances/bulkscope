@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-import mRNA as mr
+import bulkscope as bs
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -30,7 +30,7 @@ def test_python_matches_r_reference(row):
     group1 = data.loc[data.group.eq(row.group1), "value"].to_numpy()
     group2 = data.loc[data.group.eq(row.group2), "value"].to_numpy()
     alternative = row.alternative.replace("two.sided", "two-sided")
-    result = mr.tl.test_two_groups(
+    result = bs.tl.test_two_groups(
         group1, group2, method=row.method, paired=bool(row.paired), alternative=alternative
     )
     assert result["n1"] == row.n1 and result["n2"] == row.n2
@@ -42,7 +42,7 @@ def test_python_matches_r_reference(row):
 @pytest.mark.parametrize("correction", ["holm", "bh"])
 def test_pairwise_adjustment_matches_r(method, correction):
     unpaired, _ = _inputs()
-    table = mr.tl.pairwise_groups(
+    table = bs.tl.pairwise_groups(
         unpaired.value, unpaired.group, method=method, correction=correction
     )
     reference = _reference()
@@ -55,7 +55,7 @@ def test_pairwise_adjustment_matches_r(method, correction):
 
 def test_defaults_are_wilcoxon_all_pairs_without_correction():
     unpaired, _ = _inputs()
-    table = mr.tl.pairwise_groups(unpaired.value, unpaired.group)
+    table = bs.tl.pairwise_groups(unpaired.value, unpaired.group)
     assert len(table) == 6
     assert table.method.eq("wilcoxon").all()
     assert not table.paired.any()
@@ -91,11 +91,11 @@ def test_order_and_explicit_comparisons_preserve_requested_sequence():
     unpaired, _ = _inputs()
     order = ["high", "ctrl", "mid", "low"]
     selected = [("high", "ctrl"), ("low", "mid"), ("ctrl", "mid")]
-    table = mr.tl.pairwise_groups(
+    table = bs.tl.pairwise_groups(
         unpaired.value, unpaired.group, comparisons=selected, order=order, method="t"
     )
     assert [tuple(pair) for pair in zip(table.group1, table.group2)] == selected
-    full = mr.tl.pairwise_groups(unpaired.value, unpaired.group, order=order, method="t")
+    full = bs.tl.pairwise_groups(unpaired.value, unpaired.group, order=order, method="t")
     assert [tuple(pair) for pair in zip(full.group1, full.group2)] == [
         ("high", "ctrl"),
         ("high", "mid"),
@@ -117,98 +117,98 @@ def test_comparison_and_order_validation():
     values = [1, 2, 3, 4, 5, 6]
     groups = ["a", "a", "b", "b", "c", "c"]
     with pytest.raises(ValueError, match="Duplicate comparison"):
-        mr.tl.pairwise_groups(values, groups, comparisons=[("a", "b"), ("a", "b")])
+        bs.tl.pairwise_groups(values, groups, comparisons=[("a", "b"), ("a", "b")])
     with pytest.raises(ValueError, match="different groups"):
-        mr.tl.pairwise_groups(values, groups, comparisons=[("a", "a")])
+        bs.tl.pairwise_groups(values, groups, comparisons=[("a", "a")])
     with pytest.raises(ValueError, match="unknown group"):
-        mr.tl.pairwise_groups(values, groups, comparisons=[("a", "z")])
+        bs.tl.pairwise_groups(values, groups, comparisons=[("a", "z")])
     with pytest.raises(ValueError, match="duplicate group"):
-        mr.tl.pairwise_groups(values, groups, order=["a", "b", "b", "c"])
+        bs.tl.pairwise_groups(values, groups, order=["a", "b", "b", "c"])
     with pytest.raises(ValueError, match="every observed group"):
-        mr.tl.pairwise_groups(values, groups, order=["a", "b"])
+        bs.tl.pairwise_groups(values, groups, order=["a", "b"])
     with pytest.raises(ValueError, match="At least two groups"):
-        mr.tl.pairwise_groups([1, 2, 3], ["a", "a", "a"])
+        bs.tl.pairwise_groups([1, 2, 3], ["a", "a", "a"])
 
 
 def test_test_two_groups_validation_and_paired_alignment():
     with pytest.raises(ValueError, match="at least two finite"):
-        mr.tl.test_two_groups([1, np.nan], [2, 3])
+        bs.tl.test_two_groups([1, np.nan], [2, 3])
     with pytest.raises(ValueError, match="equal numbers"):
-        mr.tl.test_two_groups([1, 2, 3], [4, 5], paired=True)
+        bs.tl.test_two_groups([1, 2, 3], [4, 5], paired=True)
     with pytest.raises(ValueError, match="zero variance"):
-        mr.tl.test_two_groups([1, 1], [1, 1], method="t")
+        bs.tl.test_two_groups([1, 1], [1, 1], method="t")
     with pytest.raises(ValueError, match="identical and nonzero"):
-        mr.tl.test_two_groups([2, 3, 4], [1, 2, 3], method="t", paired=True)
+        bs.tl.test_two_groups([2, 3, 4], [1, 2, 3], method="t", paired=True)
     with pytest.raises(ValueError, match="method"):
-        mr.tl.test_two_groups([1, 2], [3, 4], method="anova")
+        bs.tl.test_two_groups([1, 2], [3, 4], method="anova")
     with pytest.raises(ValueError, match="alternative"):
-        mr.tl.test_two_groups([1, 2], [3, 4], alternative="two.sided")
-    all_zero = mr.tl.test_two_groups([1, 2, 3], [1, 2, 3], paired=True)
+        bs.tl.test_two_groups([1, 2], [3, 4], alternative="two.sided")
+    all_zero = bs.tl.test_two_groups([1, 2, 3], [1, 2, 3], paired=True)
     assert all_zero["statistic"] == 0 and all_zero["p_value"] == 1
     assert all_zero["effect_size"] == 0
 
 
 def test_effect_sizes_follow_direction():
-    large = mr.tl.test_two_groups([10, 11, 12, 13], [1, 2, 3, 4])
+    large = bs.tl.test_two_groups([10, 11, 12, 13], [1, 2, 3, 4])
     assert large["p_value"] < 0.05
     assert large["effect_size"] == pytest.approx(1.0)
     assert large["effect_size_type"] == "cliffs_delta"
-    reversed_result = mr.tl.test_two_groups([1, 2, 3, 4], [10, 11, 12, 13])
+    reversed_result = bs.tl.test_two_groups([1, 2, 3, 4], [10, 11, 12, 13])
     assert reversed_result["effect_size"] == pytest.approx(-1.0)
-    paired = mr.tl.test_two_groups([5, 6, 7, 8, 9, 10], [4, 4, 6, 7, 8, 9], paired=True)
+    paired = bs.tl.test_two_groups([5, 6, 7, 8, 9, 10], [4, 4, 6, 7, 8, 9], paired=True)
     assert paired["effect_size_type"] == "matched_rank_biserial"
     assert paired["p_value"] < 0.05
-    cohen = mr.tl.test_two_groups([10, 11, 12, 13], [1, 2, 3, 4], method="t")
+    cohen = bs.tl.test_two_groups([10, 11, 12, 13], [1, 2, 3, 4], method="t")
     assert cohen["effect_size_type"] == "cohens_d"
-    cohen_dz = mr.tl.test_two_groups(
+    cohen_dz = bs.tl.test_two_groups(
         [5, 6, 7, 8, 9, 10], [4, 4, 6, 7, 8, 9], method="t", paired=True
     )
     assert cohen_dz["effect_size_type"] == "cohens_dz"
 
 
 def test_stars_and_label_formatting():
-    assert mr.tl.significance_stars(0.00001) == "****"
-    assert mr.tl.significance_stars(0.0005) == "***"
-    assert mr.tl.significance_stars(0.005) == "**"
-    assert mr.tl.significance_stars(0.04) == "*"
-    assert mr.tl.significance_stars(0.05) == "ns"
-    assert mr.tl.significance_stars(np.nan) == "NA"
-    assert mr.tl.format_p_value(0.0324) == "p = 0.0324 *"
-    assert mr.tl.format_p_value(0.0324, style="p") == "p = 0.0324"
-    assert mr.tl.format_p_value(0.0324, style="star") == "*"
-    assert mr.tl.format_p_value(0.452, style="p_star") == "p = 0.452 ns"
-    assert mr.tl.format_p_value(1.2e-5) == "p = 1.20e-05 ****"
-    assert mr.tl.format_p_value(np.nan, style="star") == "NA"
+    assert bs.tl.significance_stars(0.00001) == "****"
+    assert bs.tl.significance_stars(0.0005) == "***"
+    assert bs.tl.significance_stars(0.005) == "**"
+    assert bs.tl.significance_stars(0.04) == "*"
+    assert bs.tl.significance_stars(0.05) == "ns"
+    assert bs.tl.significance_stars(np.nan) == "NA"
+    assert bs.tl.format_p_value(0.0324) == "p = 0.0324 *"
+    assert bs.tl.format_p_value(0.0324, style="p") == "p = 0.0324"
+    assert bs.tl.format_p_value(0.0324, style="star") == "*"
+    assert bs.tl.format_p_value(0.452, style="p_star") == "p = 0.452 ns"
+    assert bs.tl.format_p_value(1.2e-5) == "p = 1.20e-05 ****"
+    assert bs.tl.format_p_value(np.nan, style="star") == "NA"
 
 
 def test_adjust_pvalues_preserves_missing_entries():
-    adjusted = mr.tl.adjust_pvalues([0.01, np.nan, 0.04], "holm")
+    adjusted = bs.tl.adjust_pvalues([0.01, np.nan, 0.04], "holm")
     assert adjusted[1] != adjusted[1]
     np.testing.assert_allclose(adjusted[[0, 2]], [0.02, 0.04])
-    np.testing.assert_allclose(mr.tl.adjust_pvalues([0.01, 0.04], "bonferroni"), [0.02, 0.08])
+    np.testing.assert_allclose(bs.tl.adjust_pvalues([0.01, 0.04], "bonferroni"), [0.02, 0.08])
     with pytest.raises(ValueError, match="correction"):
-        mr.tl.adjust_pvalues([0.1], "tukey")
+        bs.tl.adjust_pvalues([0.1], "tukey")
 
 
 def test_pairwise_tests_records_table_and_roundtrip(tmp_path):
-    a = mr.datasets.toy_microarray()
-    table = mr.tl.pairwise_tests(a, gene=a.var_names[0], groupby="condition", layer=None)
-    entry = a.uns["mRNA"][f"pairwise_{a.var_names[0]}"]
+    a = bs.datasets.toy_microarray()
+    table = bs.tl.pairwise_tests(a, gene=a.var_names[0], groupby="condition", layer=None)
+    entry = a.uns["bulkscope"][f"pairwise_{a.var_names[0]}"]
     assert entry["parameters"]["method"] == "wilcoxon"
     assert entry["parameters"]["correction"] == "none"
     assert entry["parameters"]["comparisons"] == [["control", "treated"]]
-    pd.testing.assert_frame_equal(mr.get.result(a, f"pairwise_{a.var_names[0]}"), table)
-    mr.io.write(a, tmp_path / "stats.h5ad")
+    pd.testing.assert_frame_equal(bs.get.result(a, f"pairwise_{a.var_names[0]}"), table)
+    bs.io.write(a, tmp_path / "stats.h5ad")
     assert len(table) == 1 and table.paired.eq(False).all()
 
 
 def test_boxplot_draws_all_pairs_and_labels_both_p_and_stars():
     plt = pytest.importorskip("matplotlib.pyplot")
     unpaired, _ = _inputs()
-    ax = mr.pl.boxplot(unpaired.value, unpaired.group)
-    table = mr.tl.pairwise_groups(unpaired.value, unpaired.group)
+    ax = bs.pl.boxplot(unpaired.value, unpaired.group)
+    table = bs.tl.pairwise_groups(unpaired.value, unpaired.group)
     assert len(ax.texts) == 6
-    assert [text.get_text() for text in ax.texts] == [mr.tl.format_p_value(p) for p in table.p_adj]
+    assert [text.get_text() for text in ax.texts] == [bs.tl.format_p_value(p) for p in table.p_adj]
     assert all("p = " in text.get_text() for text in ax.texts)
     labels = [tick.get_text() for tick in ax.get_xticklabels()]
     assert labels == ["ctrl", "low", "mid", "high"]
@@ -223,7 +223,7 @@ def test_boxplot_selected_comparisons_order_and_single_bracket():
     unpaired, _ = _inputs()
     comparisons = [("high", "ctrl"), ("low", "mid")]
     order = ["ctrl", "low", "mid", "high"]
-    ax = mr.pl.boxplot(
+    ax = bs.pl.boxplot(
         unpaired.value,
         unpaired.group,
         comparisons=comparisons,
@@ -231,18 +231,18 @@ def test_boxplot_selected_comparisons_order_and_single_bracket():
         correction="holm",
         label_format="star",
     )
-    table = mr.tl.pairwise_groups(
+    table = bs.tl.pairwise_groups(
         unpaired.value, unpaired.group, comparisons=comparisons, order=order, correction="holm"
     )
     assert [text.get_text() for text in ax.texts] == table.stars.tolist()
     assert [tick.get_text() for tick in ax.get_xticklabels()] == order
 
-    paired_only = mr.pl.boxplot(
+    paired_only = bs.pl.boxplot(
         [1, 2, 3, 10, 11, 12], ["a", "a", "a", "b", "b", "b"], test="t", label_format="p"
     )
     assert len(paired_only.texts) == 1
     assert paired_only.texts[0].get_text().startswith("p = ")
-    no_stats = mr.pl.boxplot([1, 2, 3, 10, 11, 12], ["a", "a", "a", "b", "b", "b"], test=None)
+    no_stats = bs.pl.boxplot([1, 2, 3, 10, 11, 12], ["a", "a", "a", "b", "b", "b"], test=None)
     assert not no_stats.texts
     plt.close(ax.figure)
     plt.close(paired_only.figure)
@@ -251,19 +251,19 @@ def test_boxplot_selected_comparisons_order_and_single_bracket():
 
 def test_gene_expression_annotates_two_and_multi_group(tmp_path):
     plt = pytest.importorskip("matplotlib.pyplot")
-    a = mr.datasets.toy_microarray()
+    a = bs.datasets.toy_microarray()
     gene = a.var_names[0]
-    ax = mr.pl.gene_expression(a, gene=gene, groupby="condition", layer=None)
-    values = mr.get.expression(a, layer=None)[gene]
-    expected = mr.tl.test_two_groups(
+    ax = bs.pl.gene_expression(a, gene=gene, groupby="condition", layer=None)
+    values = bs.get.expression(a, layer=None)[gene]
+    expected = bs.tl.test_two_groups(
         values[a.obs.condition.eq("control")], values[a.obs.condition.eq("treated")]
     )
     assert len(ax.texts) == 1
-    assert ax.texts[0].get_text() == mr.tl.format_p_value(expected["p_value"])
+    assert ax.texts[0].get_text() == bs.tl.format_p_value(expected["p_value"])
     assert ax.get_title() == str(gene)
 
     a.obs["stage"] = np.tile(["early", "mid", "late"], 4)
-    multi = mr.pl.gene_expression(
+    multi = bs.pl.gene_expression(
         a,
         gene=gene,
         groupby="stage",
@@ -281,6 +281,6 @@ def test_gene_expression_annotates_two_and_multi_group(tmp_path):
     plt.close(ax.figure)
     plt.close(multi.figure)
     with pytest.raises(KeyError, match="var_names"):
-        mr.pl.gene_expression(a, gene="not_a_gene", groupby="condition", layer=None)
+        bs.pl.gene_expression(a, gene="not_a_gene", groupby="condition", layer=None)
     with pytest.raises(KeyError, match="obs"):
-        mr.pl.gene_expression(a, gene=gene, groupby="missing", layer=None)
+        bs.pl.gene_expression(a, gene=gene, groupby="missing", layer=None)

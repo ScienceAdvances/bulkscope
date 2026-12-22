@@ -1,6 +1,14 @@
-# mRNA: architecture and statistical contract
+# bulkscope architecture
 
-mRNA owns bulk transcriptomics matrix analysis. It is independent of cellscope
+See the [multi-omics architecture and workflow](MULTIOMICS.zh-CN.md) for the
+six packages. The `multi` API stores assay identity under `uns["bulkscope"]`
+and matches independent AnnData views by sample ID. Protein and metabolite
+abundances use a separate continuous-data path. The following contract covers
+the shared RNA implementation exposed by `bulkscope`.
+
+## RNA statistical contract
+
+bulkscope owns bulk transcriptomics matrix analysis. It is independent of cellscope
 (single-cell RNA) and immune (receptor repertoires). atopos is an optional
 consumer of native plot objects, not an analysis dependency.
 
@@ -9,7 +17,7 @@ consumer of native plot objects, not an analysis dependency.
 The underlying object is AnnData, with biological samples in `obs` and unique
 stable gene IDs in `var`. A count input is preserved in `layers['counts']`.
 Unit conversions and transforms write distinct layers. All representations are
-declared in `uns['mRNA']['representations']`; declarations are checked before
+declared in `uns['bulkscope']['representations']`; declarations are checked before
 numeric validation. Existing externally constructed AnnData needs an explicit
 input type at analysis boundaries. Gene annotation adds columns without changing
 the feature axis. Fitted backend models live in a separate FittedModel object.
@@ -111,13 +119,15 @@ the exact p-value plus significance stars by default; explicit `comparisons`
 restrict and order the tested pairs. Effect sizes are Cliff's delta, matched
 rank-biserial correlation, Cohen's d, or Cohen's dz according to the test.
 
-`mr.enrich` owns the numerical enrichment core for pandas inputs. AnnData
-adapters in `tl.ora`, `tl.gsea`, and `tl.score_gene_sets` only derive the
-universe or ranking and record provenance; table attrs carry the same
-parameters for callers that store results elsewhere. ORA restricts terms to the
-tested background before size filtering. GSEA keeps the full finite ranking.
-`cellscope` and `perturbscope` consume `mr.enrich` and return the same tidy
-DataFrames.
+`tl.ora`, `tl.gsea`, and `tl.score_gene_sets` are single public entry points
+dispatched with `functools.singledispatch` on their first argument: `AnnData` adapters (`_enrichment.py`)
+derive the universe or ranking and record provenance, while pandas/table inputs
+(`_enrich_table.py`) run the framework-agnostic core in `_enrich_core.py` directly;
+table attrs carry the same parameters for callers that store results elsewhere.
+ORA restricts terms to the tested background before size filtering. GSEA keeps
+the full finite ranking. `cellscope` and `perturbation` consume these
+dispatched functions and return the same tidy DataFrames. Dispatch uses
+`functools.singledispatch` on the first argument; `enrich.py` is removed.
 
 Decoupler integration consists of resource loading (`tl.network`, cached and
 hashed), single-method activity (`ulm`, `mlm`, `viper`, `aucell`, `gsva`,
@@ -144,11 +154,11 @@ Deferred P2 modules: coexpression networks, deconvolution, repeated-measures
 random effects/time-course specialization, exon/transcript usage inference,
 cross-cohort meta-analysis, survival and predictive signatures. Each needs a
 validated backend, appropriate input data, and study-specific assumptions.
-Native backend features are not assumed to be exposed automatically by mRNA.
+Native backend features are not assumed to be exposed automatically by bulkscope.
 
 ## Software compatibility
 
-Python >=3.12 with current AnnData/NumPy/pandas/SciPy APIs. Optional engines use
+Python >=3.10 with compatible AnnData/NumPy/pandas/SciPy versions. Optional engines use
 public interfaces and lazy imports. The limma adapter embeds R with rpy2 and
 records the installed limma and edgeR versions. CI tests core-only and complete
 installations across Python 3.12-3.14 and builds the source/wheel distributions.

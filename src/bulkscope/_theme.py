@@ -1,4 +1,4 @@
-"""Shared plotting palette, theme settings, and axis styling for mRNA figures."""
+"""Shared plotting palette, theme settings, and axis styling for bulkscope figures."""
 
 from contextlib import contextmanager
 
@@ -59,7 +59,7 @@ def reset_theme():
 
 
 def set_theme(**kwargs):
-    """Update the active plotting theme used by every ``mr.pl`` function.
+    """Update the active plotting theme used by every ``bs.pl`` function.
 
     Recognized keys include palette, sequential, diverging, up_color,
     down_color, ns_color, grid_color, text_color, muted_color, axis_color,
@@ -101,13 +101,17 @@ def color_cycle(n, palette=None):
 def sequential_cmap():
     """Continuous colour map for significance or magnitude encodings."""
     colors = dependency("matplotlib.colors", "plot")
-    return colors.LinearSegmentedColormap.from_list("mRNA_sequential", list(_THEME["sequential"]))
+    return colors.LinearSegmentedColormap.from_list(
+        "bulkscope_sequential", list(_THEME["sequential"])
+    )
 
 
 def diverging_cmap():
     """Continuous diverging colour map (low = blue, high = orange)."""
     colors = dependency("matplotlib.colors", "plot")
-    return colors.LinearSegmentedColormap.from_list("mRNA_diverging", list(_THEME["diverging"]))
+    return colors.LinearSegmentedColormap.from_list(
+        "bulkscope_diverging", list(_THEME["diverging"])
+    )
 
 
 def theme_value(key):
