@@ -87,9 +87,7 @@ def test_enrich_ora_size_filter_universe_and_empty(de_adata):
     )
     assert outside.attrs["bulkscope"]["genes_outside_universe"] == 1
     assert outside.attrs["bulkscope"]["selected_genes"] == genes[:5]
-    empty = bs.tl.ora(
-        ["not_in_universe"], universe=genes, gene_sets=sets, resource_version="v1"
-    )
+    empty = bs.tl.ora(["not_in_universe"], universe=genes, gene_sets=sets, resource_version="v1")
     assert empty.empty and "GeneRatio" in empty.columns
     with pytest.raises(TypeError, match="iterable"):
         bs.tl.ora("G000", universe=genes, gene_sets=sets, resource_version="v1")
@@ -184,15 +182,24 @@ def test_tl_ora_dispatches_between_adata_and_gene_tables(de_adata):
     legacy = bs.tl.ora(genes[:12], universe=genes, gene_sets=sets, resource_version="fixture-v1")
     from_list = bs.tl.ora(genes[:12], universe=genes, gene_sets=sets, resource_version="fixture-v1")
     from_series = bs.tl.ora(
-        pd.Series(genes[:12]), universe=pd.Index(genes), gene_sets=sets, resource_version="fixture-v1"
+        pd.Series(genes[:12]),
+        universe=pd.Index(genes),
+        gene_sets=sets,
+        resource_version="fixture-v1",
     )
     from_frame = bs.tl.ora(
-        pd.DataFrame({"gene": genes[:12]}), universe=genes, gene_sets=sets, resource_version="fixture-v1"
+        pd.DataFrame({"gene": genes[:12]}),
+        universe=genes,
+        gene_sets=sets,
+        resource_version="fixture-v1",
     )
     pd.testing.assert_frame_equal(from_list, legacy)
     pd.testing.assert_frame_equal(from_series, legacy)
     pd.testing.assert_frame_equal(from_frame, legacy)
-    assert from_list.attrs["bulkscope"]["selected_genes"] == legacy.attrs["bulkscope"]["selected_genes"]
+    assert (
+        from_list.attrs["bulkscope"]["selected_genes"]
+        == legacy.attrs["bulkscope"]["selected_genes"]
+    )
 
     adata_table = bs.tl.ora(a, gene_sets=sets, resource_version="fixture-v1", direction="up")
     assert "ora" in a.uns["bulkscope"]
@@ -201,7 +208,13 @@ def test_tl_ora_dispatches_between_adata_and_gene_tables(de_adata):
     with pytest.raises(ValueError, match="universe is required"):
         bs.tl.ora(genes[:12], gene_sets=sets, resource_version="fixture-v1")
     with pytest.raises(TypeError, match="unexpected keyword argument 'direction'"):
-        bs.tl.ora(genes[:12], universe=genes, gene_sets=sets, resource_version="fixture-v1", direction="up")
+        bs.tl.ora(
+            genes[:12],
+            universe=genes,
+            gene_sets=sets,
+            resource_version="fixture-v1",
+            direction="up",
+        )
     with pytest.raises(TypeError, match="unexpected keyword argument 'universe'"):
         bs.tl.ora(a, universe=genes, gene_sets=sets, resource_version="fixture-v1")
 
@@ -211,14 +224,25 @@ def test_tl_gsea_dispatches_between_adata_and_ranked_table(de_adata):
     sets = {"top": genes[:10], "mixed": genes[5:20]}
     rank = bs.get.rank_genes(a)
     legacy = bs.tl.gsea(rank, gene_sets=sets, resource_version="fixture-v1", seed=0, min_size=5)
-    from_series = bs.tl.gsea(rank, gene_sets=sets, resource_version="fixture-v1", seed=0, min_size=5)
+    from_series = bs.tl.gsea(
+        rank, gene_sets=sets, resource_version="fixture-v1", seed=0, min_size=5
+    )
     from_frame = bs.tl.gsea(
-        rank.to_frame("statistic"), gene_sets=sets, resource_version="fixture-v1", seed=0, min_size=5
+        rank.to_frame("statistic"),
+        gene_sets=sets,
+        resource_version="fixture-v1",
+        seed=0,
+        min_size=5,
     )
     pd.testing.assert_frame_equal(from_series, legacy)
     pd.testing.assert_frame_equal(from_frame, legacy)
     table, profiles = bs.tl.gsea(
-        rank, gene_sets=sets, resource_version="fixture-v1", seed=0, min_size=5, return_profiles=True
+        rank,
+        gene_sets=sets,
+        resource_version="fixture-v1",
+        seed=0,
+        min_size=5,
+        return_profiles=True,
     )
     assert table.set_index("Term").loc["top", "NES"] > 0
     assert set(profiles) == {"set_0", "set_1"}
@@ -246,11 +270,17 @@ def test_tl_score_gene_sets_dispatches_between_adata_and_expression_table(de_ada
     sets = {"top": genes[:10], "mixed": genes[5:20]}
     expression = pd.DataFrame(a.X.T, index=a.var_names, columns=a.obs_names)
     legacy = bs.tl.score_gene_sets(
-        expression, gene_sets=sets, method="ssgsea", resource_version="fixture-v1",
+        expression,
+        gene_sets=sets,
+        method="ssgsea",
+        resource_version="fixture-v1",
         backend_options={"min_size": 5},
     )
     scores = bs.tl.score_gene_sets(
-        expression, gene_sets=sets, method="ssgsea", resource_version="fixture-v1",
+        expression,
+        gene_sets=sets,
+        method="ssgsea",
+        resource_version="fixture-v1",
         backend_options={"min_size": 5},
     )
     pd.testing.assert_frame_equal(scores, legacy)
@@ -271,7 +301,9 @@ def test_tl_score_gene_sets_dispatches_between_adata_and_expression_table(de_ada
     with pytest.raises(TypeError, match="layer and input_type are required"):
         bs.tl.score_gene_sets(a, gene_sets=sets, method="ssgsea", resource_version="fixture-v1")
     with pytest.raises(TypeError, match="unexpected keyword argument 'key_added'"):
-        bs.tl.score_gene_sets(expression, gene_sets=sets, resource_version="fixture-v1", key_added="x")
+        bs.tl.score_gene_sets(
+            expression, gene_sets=sets, resource_version="fixture-v1", key_added="x"
+        )
 
 
 def test_bulkscope_enrich_namespace_removed():

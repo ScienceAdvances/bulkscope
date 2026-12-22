@@ -9,9 +9,9 @@ import pandas as pd
 from anndata import AnnData
 from scipy import stats
 
+from . import _enrich_table as _table_enrich
 from . import _enrichment as _adata_enrich
 from . import _limma
-from . import _enrich_table as _table_enrich
 from ._activity import activity_de as activity_de
 from ._activity import clear_network_cache as clear_network_cache
 from ._activity import consensus_activity as consensus_activity
